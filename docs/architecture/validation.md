@@ -1,0 +1,88 @@
+# Validation, tests, and build infrastructure
+
+## Evidence boundary and authority
+
+This inventories source and configuration, not successful test/build runs. No Flutter/Dart, generator, test, build, dependency-installation, device, CI, or remote WebDAV operation was executed during Phase 1. [AGENTS.md](../../AGENTS.md) is authoritative for agents.
+
+Human commands below are documentation for maintainers. They are never permission for a coding agent to execute them, including through another shell, script, subprocess, build tool, or CI trigger.
+
+The documentation-only scope of Phase 1 is historical task context, not a permanent restriction on implementation. Future explicitly authorized implementation tasks may modify application code, tests, and other relevant files within their approved scope and file allowlist, subject to all permanent agent restrictions. Architecture documentation and the technical backlog do not independently authorize changes.
+
+## Existing implementation: test inventory
+
+There are 13 Dart test files directly under `test/`; `widget_test.dart` has no tests. There are no `integration_test/`, `test_driver/`, `test/helpers/`, or `test/fixtures/` directories in the inspected repository.
+
+| Source | Statically observed coverage |
+| --- | --- |
+| [app_sync_service_test.dart](../../test/app_sync_service_test.dart) | Stage/progress behavior, joined syncs, failure sanitization, merge regressions, cruise document references, edits during sync, persistence, and follow-up sync. Mixes service and widget tests. |
+| [cruise_sync_refresh_test.dart](../../test/cruise_sync_refresh_test.dart) | Home refresh after manual/start/resume sync, navigation to new cruises, and missing/deleted/corrupt cruise handling. |
+| [sync_progress_screen_test.dart](../../test/sync_progress_screen_test.dart) | Progress remains active until the future completes; failure/result UI. |
+| [cruise_location_migration_test.dart](../../test/cruise_location_migration_test.dart) | Migration, deterministic identities, reopening, newer-schema rejection, references, tombstones, and location merge cases. |
+| [cruise_location_webdav_test.dart](../../test/cruise_location_webdav_test.dart) | Real transport against a loopback server: schema checks, ETags, conditional PUT, backup fallback, and concurrent remote changes. |
+| [cruise_location_selector_test.dart](../../test/cruise_location_selector_test.dart) | Selection/creation/cancellation in the shared picker. |
+| [sea_day_document_support_test.dart](../../test/sea_day_document_support_test.dart) | Sea-day serialization, linking/unlinking, deletion, and detail UI. |
+| [url_document_service_test.dart](../../test/url_document_service_test.dart) | Snapshot/link-only metadata and linking, invalid URLs, fake-controller UI, and section reloads. |
+| [share_intake_payload_test.dart](../../test/share_intake_payload_test.dart) | URL/text normalization and extraction. |
+| [pending_share_assignment_screen_test.dart](../../test/pending_share_assignment_screen_test.dart) | URL link-only/snapshot assignment interaction using fakes. |
+| [temporal_list_item_test.dart](../../test/temporal_list_item_test.dart) | Past/current/upcoming and scroll-target rules. |
+| [chronological_list_screens_test.dart](../../test/chronological_list_screens_test.dart) | List presentation and scroll behavior across route/excursion/travel. |
+| [widget_test.dart](../../test/widget_test.dart) | Empty placeholder; no root-app smoke coverage. |
+
+Helpers are embedded in test files: SharedPreferences mocks, fake settings, in-memory WebDAV, injected runners/controllers, and temporary PDF files. The WebDAV transport test uses `_DavServer` and `_LoopbackHttpOverrides`, and imports `legacyLocationPayload` from the migration test. This provides component integration coverage, not native device end-to-end coverage.
+
+[iOS RunnerTests](../../ios/RunnerTests/RunnerTests.swift) and [macOS RunnerTests](../../macos/RunnerTests/RunnerTests.swift) have empty `testExample()` bodies. No Android native test suite was found under the application source tree.
+
+## Existing implementation: build configuration and scripts
+
+[codemagic.yaml](../../codemagic.yaml) defines:
+
+| Workflow | Configured behavior |
+| --- | --- |
+| `ios_prep_unsigned` | Clean, dependency resolution, analysis, unsigned iOS build, then Android release APK build. The step named optional Android has no conditional guard in this YAML. |
+| `ios_testflight_ready` | Clean/dependencies, apply signing profiles, build IPA, publish to TestFlight/Internal Testers. |
+| `ios_testflight_fallback` | Fetch/create signing files, apply profiles, build IPA, publish to TestFlight using configured environment variables. |
+
+All three select Flutter `stable`, not an exact SDK revision. No workflow runs tests; only the unsigned workflow explicitly runs analysis. External triggers, environment groups, credentials, signing profiles (including the extension), and actual workflow outcomes cannot be inferred from YAML alone.
+
+[android/app/build.gradle.kts](../../android/app/build.gradle.kts) uses Java/Kotlin 17 settings and Flutter-derived SDK/version values. Its release build currently uses the debug signing configuration. [ios/Podfile](../../ios/Podfile) uses a source-controlled CocoaPods setup and Flutter helpers. These build paths can indirectly invoke Flutter and must not be used by agents to bypass the execution ban.
+
+[analysis_options.yaml](../../analysis_options.yaml) includes `flutter_lints`. No additional GitHub/GitLab/Azure/Jenkins pipeline or general standalone validation script was found in the repository.
+
+[demo/screenshot_seed/README.md](../../demo/screenshot_seed/README.md) describes demo fixtures. `install_android_emulator.ps1` generates files even with `GenerateOnly`; its installation path uses ADB to overwrite emulator preferences and copy documents. It currently emits schema 3, not the current schema 4. It is a mutating demo utility, not a read-only validator, and was not executed.
+
+## Mandatory validation safeguards for agents
+
+- Use read-only inspection, source searches, link/path/symbol checks, and JSON parsing in memory where relevant.
+- Inspect `git status` and `git diff`; explicitly inspect untracked new documents because a normal diff does not include them. `git diff --check` alone does not validate untracked content.
+- Check the current task's authorized file allowlist. Preserve historical reports/diff artifacts and public support/privacy pages unless their modification is explicitly authorized; preserve unrelated user changes.
+- Do not run Flutter/Dart, install dependencies, trigger builds/CI, or access live production data or remote WebDAV storage. Do not stage or commit. Offline diagnostics are subject to the safeguards below.
+- Report checks actually performed separately from tests/generation/builds left to maintainers. Do not infer compilation, test success, or correct device behavior from static inspection.
+
+### Offline diagnostic data safeguards
+
+Only explicitly authorized local offline backup copies may be inspected, read-only and within the approved data scope. Analysis and review tasks must never modify, delete, restore, or upload this evidence. Restoration requires separate explicit authorization. Never include real personal travel data, credentials, production documents, or backup payloads in repository files, commits, logs, or diagnostic reports; redact sensitive output. Regression fixtures must be synthetic or appropriately anonymized. These rules do not permit live production data or remote WebDAV access; [AGENTS.md](../../AGENTS.md#offline-diagnostic-data) remains authoritative.
+
+## External human maintainer procedure
+
+Use the SDK constraint in [pubspec.yaml](../../pubspec.yaml) and required platform toolchains. Perform runtime validation only in a separately authorized development environment with synthetic or appropriately anonymized fixtures, not production WebDAV. Permission to inspect offline evidence read-only does not authorize loading or restoring it into an application or test environment.
+
+ARB files are the localization source of truth. Generated files are checked in, and `lib/l10n.yaml` is present without a root counterpart; automatic configuration discovery remains unverified. A human maintainer can explicitly select the paths:
+
+```sh
+flutter pub get
+flutter gen-l10n --arb-dir=lib/l10n --template-arb-file=app_de.arb --output-dir=lib/l10n
+flutter analyze
+flutter test
+```
+
+These commands were not executed by the agent during Phase 1, and no generated files were hand-edited in that phase. Generation may change files and must be reviewed by the maintainer. Platform builds and signing validation require their own authorized scope, and existing TestFlight workflows are publishing operations, not harmless validation commands.
+
+## Known deviations
+
+Tests are absent from CI, native tests are placeholders, and no direct full document-sync execution/cleanup regression suite was found. Snapshot controller/import fakes do not validate native capture. The ARB key mismatch and inconsistent historical generated-file practices need a maintained policy (TB-009). SDK selection is not pinned, and Android release signing remains debug-based (TB-013/TB-014).
+
+## Unverified risks and future recommendations
+
+A green build would not establish document lifecycle safety or multi-device consistency. Future validation should prioritize TB-001 and persistence-integrity findings, then synthetic document-sync failures/concurrency and native handoff/capture cases. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
+
+Historical `docs/*_result.md` reports and `.diff` artifacts preserve prior task states and their then-current validation status. They may retain the former instruction filename and older schema details; consult current architecture/source for the present implementation. They are intentionally unchanged.
