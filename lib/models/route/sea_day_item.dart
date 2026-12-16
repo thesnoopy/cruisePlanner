@@ -1,4 +1,5 @@
 
+import '../field_change.dart';
 import '../documents/document_ids.dart';
 import 'route_item.dart';
 
@@ -35,10 +36,11 @@ class SeaDayItem extends RouteItem {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> notesChange = const FieldChange.unchanged(),
   }) => SeaDayItem(
         id: id ?? this.id,
         date: date ?? this.date,
-        notes: notes ?? this.notes,
+        notes: notesChange.applyTo(this.notes, legacy: notes),
         documentIds: documentIds ?? this.documentIds,
         updatedAtUtc: identical(updatedAtUtc, _unset)
             ? this.updatedAtUtc

@@ -1,4 +1,5 @@
 
+import '../field_change.dart';
 import 'base_travel.dart';
 
 class CruiseCheckOut extends TravelItem {
@@ -60,6 +61,7 @@ class CruiseCheckOut extends TravelItem {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> notesChange = const FieldChange.unchanged(),
   }) =>
       CruiseCheckOut(
         id: id ?? this.id,
@@ -67,7 +69,7 @@ class CruiseCheckOut extends TravelItem {
         end: end ?? this.end,
         from: from ?? this.from,
         to: to ?? this.to,
-        notes: notes ?? this.notes,
+        notes: notesChange.applyTo(this.notes, legacy: notes),
         price: price ?? this.price,
         currency: currency ?? this.currency,
         recordLocator: recordLocator ?? this.recordLocator,

@@ -1,4 +1,5 @@
 
+import '../field_change.dart';
 import 'base_travel.dart';
 
 class RentalCarItem extends TravelItem {
@@ -64,6 +65,11 @@ class RentalCarItem extends TravelItem {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> notesChange = const FieldChange.unchanged(),
+    FieldChange<num> priceChange = const FieldChange.unchanged(),
+    FieldChange<String> currencyChange = const FieldChange.unchanged(),
+    FieldChange<String> companyChange = const FieldChange.unchanged(),
+    FieldChange<String> recordLocatorChange = const FieldChange.unchanged(),
   }) =>
       RentalCarItem(
         id: id ?? this.id,
@@ -71,11 +77,11 @@ class RentalCarItem extends TravelItem {
         end: end ?? this.end,
         from: from ?? this.from,
         to: to ?? this.to,
-        notes: notes ?? this.notes,
-        price: price ?? this.price,
-        currency: currency ?? this.currency,
-        company: company ?? this.company,
-        recordLocator: recordLocator ?? this.recordLocator,
+        notes: notesChange.applyTo(this.notes, legacy: notes),
+        price: priceChange.applyTo(this.price, legacy: price),
+        currency: currencyChange.applyTo(this.currency, legacy: currency),
+        company: companyChange.applyTo(this.company, legacy: company),
+        recordLocator: recordLocatorChange.applyTo(this.recordLocator, legacy: recordLocator),
         documentIds: documentIds ?? this.documentIds,
         updatedAtUtc: identical(updatedAtUtc, _unset)
             ? this.updatedAtUtc

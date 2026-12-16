@@ -6,6 +6,7 @@ import 'package:cruiseplanner/models/travel/hotel_item.dart';
 import 'package:flutter/material.dart';
 import '../../store/cruise_store.dart';
 import '../../models/travel/base_travel.dart';
+import '../../models/field_change.dart';
 import '../../models/travel/flight_item.dart';
 import '../../models/travel/train_item.dart';
 import '../../models/travel/transfer_item.dart';
@@ -31,6 +32,7 @@ class _TravelEditScreenState extends State<TravelEditScreen> {
   final _to = TextEditingController();
   final _notes = TextEditingController();
   final _price = TextEditingController();
+  String _initialPrice = '';
   final _currency = TextEditingController();
   DateTime? _start;
   DateTime? _end;
@@ -69,7 +71,8 @@ class _TravelEditScreenState extends State<TravelEditScreen> {
         _from.text = item.from ?? '';
         _to.text = item.to ?? '';
         _notes.text = item.notes ?? '';
-        _price.text = fmtNumber(context,item.price);
+        _initialPrice = item.price == null ? '' : fmtNumber(context, item.price);
+        _price.text = _initialPrice;
         _currency.text = item.currency ?? '';
         _start = item.start;
         _end = item.end;
@@ -143,6 +146,21 @@ _pickDateTime(bool start) async {
   });
 }
 
+  FieldChange<num>? _priceChange(TravelItem item) {
+    if (item is CruiseCheckIn || item is CruiseCheckOut) {
+      return const FieldChange.unchanged();
+    }
+    return FieldChange.tryNumber(
+      original: item.price,
+      initialText: _initialPrice,
+      draft: _price.text,
+      parse: (text) => parseLocalizedNumber(context, text),
+    );
+  }
+
+  String get _priceHint =>
+      '${AppLocalizations.of(context)!.price} (${fmtNumber(context, 1234.56)})';
+
   Future<void> _save() async {
     final item = _item;
     final cid = _cruiseId;
@@ -152,92 +170,109 @@ _pickDateTime(bool start) async {
     if (!_formKey.currentState!.validate()) {
       return;
     }
-    final parsedPrice =
-        _price.text.isEmpty ? null : parseLocalizedNumber(context, _price.text);
+    final price = _priceChange(item);
+    if (price == null) {
+      // A scrolled-off form field may have been disposed by the ListView.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_priceHint)),
+      );
+      return;
+    }
     final s = CruiseStore();
     await s.load();
-    final latest = s.getById<TravelItem>(widget.travelItemId) ?? item;
+    final latest = s.getById<TravelItem>(widget.travelItemId);
+    if (!mounted || latest == null || latest.kind != item.kind) {
+      return;
+    }
+    final start = _start == item.start ? null : _start;
+    final end = _end == item.end ? null : _end;
+    final from = _from.text == (item.from ?? '') ? null : _from.text;
+    final to = _to.text == (item.to ?? '') ? null : _to.text;
+    final notes = FieldChange.text(item.notes, _notes.text);
+    final currency = FieldChange.text(item.currency, _currency.text);
+    final locator = FieldChange.text(item.recordLocator, _recordLocator.text);
     TravelItem next;
     switch (latest.kind) {
       case TravelKind.flight:
+        final original = item as FlightItem;
         next = (latest as FlightItem).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          from: _from.text,
-          to: _to.text,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          price: parsedPrice,
-          currency: _currency.text.isEmpty ? null : _currency.text,
-          carrier: _carrier.text.isEmpty ? null : _carrier.text,
-          flightNo: _flightNo.text.isEmpty ? null : _flightNo.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          from: from,
+          to: to,
+          notesChange: notes,
+          priceChange: price,
+          currencyChange: currency,
+          carrierChange: FieldChange.text(original.carrier, _carrier.text),
+          flightNoChange: FieldChange.text(original.flightNo, _flightNo.text),
+          recordLocatorChange: locator,
         );
         break;
       case TravelKind.train:
         next = (latest as TrainItem).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          from: _from.text,
-          to: _to.text,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          price: parsedPrice,
-          currency: _currency.text.isEmpty ? null : _currency.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          from: from,
+          to: to,
+          notesChange: notes,
+          priceChange: price,
+          currencyChange: currency,
         );
         break;
       case TravelKind.transfer:
+        final original = item as TransferItem;
         next = (latest as TransferItem).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          from: _from.text,
-          to: _to.text,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          price: parsedPrice,
-          currency: _currency.text.isEmpty ? null : _currency.text,
-          mode: _transferMode,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          from: from,
+          to: to,
+          mode: _transferMode == original.mode ? null : _transferMode,
+          notesChange: notes,
+          priceChange: price,
+          currencyChange: currency,
         );
         break;
       case TravelKind.rentalCar:
+        final original = item as RentalCarItem;
         next = (latest as RentalCarItem).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          from: _from.text,
-          to: _to.text,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          price: parsedPrice,
-          currency: _currency.text.isEmpty ? null : _currency.text,
-          company: _company.text.isEmpty ? null : _company.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          from: from,
+          to: to,
+          notesChange: notes,
+          priceChange: price,
+          currencyChange: currency,
+          companyChange: FieldChange.text(original.company, _company.text),
+          recordLocatorChange: locator,
         );
         break;
       case TravelKind.hotel:
+        final original = item as HotelItem;
         next = (latest as HotelItem).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          price: parsedPrice,
-          currency: _currency.text.isEmpty ? null : _currency.text,
-          company: _company.text.isEmpty ? null : _company.text,
-          name: _name.text.isEmpty ? null : _name.text,
-          location: _location.text.isEmpty ? null : _location.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          name: _name.text == original.name || _name.text.isEmpty
+              ? null
+              : _name.text,
+          notesChange: notes,
+          priceChange: price,
+          currencyChange: currency,
+          locationChange: FieldChange.text(original.location, _location.text),
+          recordLocatorChange: locator,
         );
         break;
       case TravelKind.cruiseCheckIn:
         next = (latest as CruiseCheckIn).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          notesChange: notes,
         );
         break;
       case TravelKind.cruiseCheckOut:
         next = (latest as CruiseCheckOut).copyWith(
-          start: _start ?? latest.start,
-          end: _end,
-          notes: _notes.text.isEmpty ? null : _notes.text,
-          recordLocator: _recordLocator.text.isEmpty ? null : _recordLocator.text,
+          start: start,
+          end: end,
+          notesChange: notes,
         );
         break;
     }
@@ -302,7 +337,19 @@ _pickDateTime(bool start) async {
         collection.add(const SizedBox(height: 12));
       }
       if(price != ""){
-        collection.add(Row(children: [Expanded(child: TextFormField(controller: _price, decoration: InputDecoration(labelText: loc.price), keyboardType: TextInputType.numberWithOptions(decimal: true))), const SizedBox(width: 12), Expanded(child: TextFormField(controller: _currency, decoration: InputDecoration(labelText: loc.currencyOptional)))]));
+        collection.add(Row(children: [
+          Expanded(child: TextFormField(
+            controller: _price,
+            decoration: InputDecoration(labelText: loc.price),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            validator: (_) => _priceChange(item!) == null ? _priceHint : null,
+          )),
+          const SizedBox(width: 12),
+          Expanded(child: TextFormField(
+            controller: _currency,
+            decoration: InputDecoration(labelText: loc.currencyOptional),
+          )),
+        ]));
         collection.add(const Divider(height: 32));
       }
       if(carrier != ""){

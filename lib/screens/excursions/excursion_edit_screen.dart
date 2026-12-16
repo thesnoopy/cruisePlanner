@@ -1,11 +1,13 @@
 // ExcursionEditScreen mit Payment-Plan Bearbeitung.
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../../widgets/cruise_location_selector.dart';
 
 import '../../models/identifiable.dart';
 import '../../store/cruise_store.dart';
 import '../../models/excursion.dart';
+import '../../models/field_change.dart';
 import '../../models/excursions/excursion_stop.dart';
 import '../../models/excursions/excursion_payment_mode.dart';
 import '../../models/excursions/excursion_payment_plan.dart';
@@ -42,6 +44,8 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
   final _meeting = TextEditingController();
   final _notes = TextEditingController();
   final _price = TextEditingController();
+  String _initialPrice = '';
+  late final Record _initialPaymentInputs;
   final _currency = TextEditingController();
   final List<_EditableExcursionStop> _stops = [];
 
@@ -62,6 +66,19 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
   bool _onSiteCash = true;
   bool _onSiteCard = false;
   CashCurrencyPreference _cashPref = CashCurrencyPreference.localOnly;
+
+  Record get _paymentInputs => (
+    _paymentMode,
+    _part1Paid,
+    _depositAmount.text,
+    _restAmount.text,
+    _restDueDate,
+    _depositPaid,
+    _restPaid,
+    _onSiteCash,
+    _onSiteCard,
+    _cashPref,
+  );
 
   @override
   void initState() {
@@ -120,11 +137,13 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
     _locationId = ex.locationId;
     _meeting.text = ex.meetingPoint ?? '';
     _notes.text = ex.notes ?? '';
-    _price.text = fmtNumber(context, ex.price);
+    _initialPrice = ex.price == null ? '' : fmtNumber(context, ex.price);
+    _price.text = _initialPrice;
     _currency.text = ex.currency ?? '';
     _setStops(ex.stops);
 
     _initPaymentFromExcursion(ex);
+    _initialPaymentInputs = _paymentInputs;
   }
 
   void _setStops(List<ExcursionStop> stops) {
@@ -289,7 +308,11 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
     });
   }
 
-  ExcursionPaymentPlan _buildPaymentPlan(double totalPrice) {
+  ExcursionPaymentPlan _buildPaymentPlan(
+    double totalPrice, {
+    required num deposit,
+    required num? restExplicit,
+  }) {
     switch (_paymentMode) {
       case ExcursionPaymentMode.fullOnBooking:
         return ExcursionPaymentPlan(
@@ -304,10 +327,6 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
         );
 
       case ExcursionPaymentMode.depositAndRestDate:
-        final deposit =
-            parseLocalizedNumber(context, _depositAmount.text) ?? 0;
-        final restExplicit =
-            parseLocalizedNumber(context, _restAmount.text);
         final rest =
             restExplicit ?? (totalPrice - deposit).clamp(0, double.infinity);
         return ExcursionPaymentPlan(
@@ -328,10 +347,6 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
         );
 
       case ExcursionPaymentMode.depositAndRestOnSite:
-        final deposit =
-            parseLocalizedNumber(context, _depositAmount.text) ?? 0;
-        final restExplicit =
-            parseLocalizedNumber(context, _restAmount.text);
         final rest =
             restExplicit ?? (totalPrice - deposit).clamp(0, double.infinity);
 
@@ -391,6 +406,26 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
     }
   }
 
+  FieldChange<num>? _priceChange(Excursion ex) => FieldChange.tryNumber(
+    original: ex.price,
+    initialText: _initialPrice,
+    draft: _price.text,
+    parse: (text) => parseLocalizedNumber(context, text),
+  );
+
+  String get _priceHint =>
+      '${AppLocalizations.of(context)!.price} (${fmtNumber(context, 1234.56)})';
+
+  void _reportPaymentError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Row(children: [
+        const Icon(Icons.error_outline),
+        const SizedBox(width: 12),
+        Expanded(child: Text(message)),
+      ]),
+    ));
+  }
+
   Future<void> _save() async {
     final ex = _ex;
     final cid = _cruiseId;
@@ -401,12 +436,56 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
       return;
     }
 
-    final priceValue = _price.text.isEmpty
-        ? null
-        : parseLocalizedNumber(context, _price.text);
-    final totalPrice = (priceValue ?? 0).toDouble();
-
-    final plan = _buildPaymentPlan(totalPrice);
+    final loc = AppLocalizations.of(context)!;
+    final price = _priceChange(ex);
+    if (price == null) {
+      _reportPaymentError(_priceHint);
+      return;
+    }
+    final currency = FieldChange.text(ex.currency, _currency.text);
+    final planEdited = _paymentInputs != _initialPaymentInputs;
+    final paymentEdited =
+        planEdited || !price.isUnchanged || !currency.isUnchanged;
+    ExcursionPaymentPlan? plan;
+    if (paymentEdited) {
+      final total = price.applyTo(ex.price);
+      if (ex.hasRecordedPayments && (!currency.isUnchanged || price.isClear)) {
+        _reportPaymentError(loc.amountAlreadyPayed);
+        return;
+      }
+      if (total == null &&
+          (ex.paymentPlan != null || planEdited ||
+              currency.applyTo(ex.currency) != null)) {
+        _reportPaymentError('${loc.price} · ${loc.requiredField}');
+        return;
+      }
+      if (total != null && (planEdited || !price.isUnchanged)) {
+        final split = _paymentMode == ExcursionPaymentMode.depositAndRestDate ||
+            _paymentMode == ExcursionPaymentMode.depositAndRestOnSite;
+        final deposit = split ? _depositAmount.text.trim() : '';
+        final rest = split ? _restAmount.text.trim() : '';
+        final first = deposit.isEmpty ? 0 : parseLocalizedNumber(context, deposit);
+        final last = rest.isEmpty ? null : parseLocalizedNumber(context, rest);
+        if (first == null || (rest.isNotEmpty && last == null)) {
+          _reportPaymentError('${loc.deposit} + ${loc.finalPayment} = ${loc.price}');
+          return;
+        }
+        plan = ex.checkedPaymentPlan(
+          _buildPaymentPlan(
+            total.toDouble(),
+            deposit: first,
+            restExplicit: last,
+          ),
+          total,
+        );
+        if (plan == null) {
+          _reportPaymentError(ex.hasRecordedPayments
+              ? loc.amountAlreadyPayed
+              : '${loc.deposit} + ${loc.finalPayment} = ${loc.price}');
+          return;
+        }
+      }
+    }
     final stops = _stops
         .map((stop) => ExcursionStop(
               id: stop.id,
@@ -421,18 +500,26 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
     final store = CruiseStore();
     await store.load();
     final latestCruise = store.getCruise(cid);
-    final latestExcursion = latestCruise?.excursions.where((item) => item.id == ex.id).firstOrNull ?? ex;
+    final latestExcursion = latestCruise?.excursions
+        .where((item) => item.id == ex.id).firstOrNull;
+    if (!mounted || latestExcursion == null) return;
+    if (paymentEdited && !latestExcursion.hasSamePaymentDetails(ex)) {
+      _reportPaymentError(latestExcursion.hasRecordedPayments
+          ? loc.amountAlreadyPayed
+          : '${loc.payment} · ${loc.price} · ${loc.currencyOptional}');
+      return;
+    }
     final updated = latestExcursion.copyWith(
-      title: _title.text.trim(),
-      date: _date ?? latestExcursion.date,
-      locationId: _locationId,
-      meetingPoint:
-          _meeting.text.trim().isEmpty ? null : _meeting.text.trim(),
-      notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
-      price: priceValue,
-      currency:
-          _currency.text.trim().isEmpty ? null : _currency.text.trim(),
-      stops: stops,
+      title: _title.text == ex.title ? null : _title.text.trim(),
+      date: _date == ex.date ? null : _date,
+      locationId: _locationId == ex.locationId
+          ? latestExcursion.locationId
+          : _locationId,
+      meetingPointChange: FieldChange.text(ex.meetingPoint, _meeting.text),
+      notesChange: FieldChange.text(ex.notes, _notes.text),
+      priceChange: price,
+      currencyChange: currency,
+      stops: listEquals(stops, ex.stops) ? null : stops,
       paymentPlan: plan,
     );
     await store.upsertExcursion(cruiseId: cid, excursion: updated);
@@ -892,6 +979,7 @@ class _ExcursionEditScreenState extends State<ExcursionEditScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _price,
+                    validator: (_) => _priceChange(ex) == null ? _priceHint : null,
                     decoration: InputDecoration(labelText: loc.price),
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),

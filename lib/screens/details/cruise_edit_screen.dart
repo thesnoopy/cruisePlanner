@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../models/cruise.dart';
-import '../../models/period.dart';
+import '../../models/field_change.dart';
 import '../../store/cruise_store.dart';
 import '../../utils/format.dart';
 import '../../widgets/documents/cruise_documents_section.dart';
@@ -84,22 +84,29 @@ class _CruiseEditScreenState extends State<CruiseEditScreen> {
 
     final store = CruiseStore();
     await store.load();
-    final latestCruise = store.getCruise(widget.cruiseId) ?? cruise;
+    // getCruise filters deleted children. A root edit must retain them.
+    final latestCruise = store.cruises
+        .where((c) => c.id == cruise.id && c.deletedAtUtc == null)
+        .firstOrNull;
+    if (!mounted || latestCruise == null) {
+      return;
+    }
     final next = latestCruise.copyWith(
-      title: _title.text.trim(),
+      title: _title.text == cruise.title ? null : _title.text.trim(),
       ship: latestCruise.ship.copyWith(
-        name: _shipName.text.trim(),
-        operatorName: _shipOperator.text.trim().isEmpty
-            ? null
-            : _shipOperator.text.trim(),
+        name: _shipName.text == cruise.ship.name ? null : _shipName.text.trim(),
+        operatorNameChange: FieldChange.text(
+          cruise.ship.operatorName,
+          _shipOperator.text,
+        ),
       ),
-      period: Period(
-        start: _start ?? latestCruise.period.start,
-        end: _end ?? latestCruise.period.end,
+      period: latestCruise.period.copyWith(
+        start: _start == cruise.period.start ? null : _start,
+        end: _end == cruise.period.end ? null : _end,
       ),
-      cabinNumber: _emptyToNull(_cabinNumber.text),
-      deckNumber: _emptyToNull(_deckNumber.text),
-      deckname: _emptyToNull(_deckName.text),
+      cabinNumberChange: FieldChange.text(cruise.cabinNumber, _cabinNumber.text),
+      deckNumberChange: FieldChange.text(cruise.deckNumber, _deckNumber.text),
+      decknameChange: FieldChange.text(cruise.deckname, _deckName.text),
     );
     await store.upsertCruise(next);
 
@@ -129,11 +136,6 @@ class _CruiseEditScreenState extends State<CruiseEditScreen> {
         _end = picked;
       }
     });
-  }
-
-  String? _emptyToNull(String value) {
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
   }
 
   @override

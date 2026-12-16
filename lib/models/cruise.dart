@@ -1,3 +1,4 @@
+import 'field_change.dart';
 import 'cruise_location.dart';
 import 'identifiable.dart';
 import 'period.dart';
@@ -61,15 +62,18 @@ class Cruise extends Identifiable {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> cabinNumberChange = const FieldChange.unchanged(),
+    FieldChange<String> deckNumberChange = const FieldChange.unchanged(),
+    FieldChange<String> decknameChange = const FieldChange.unchanged(),
   }) =>
       Cruise(
         id: id ?? this.id,
         title: title ?? this.title,
         ship: ship ?? this.ship,
         period: period ?? this.period,
-        cabinNumber: cabinNumber ?? this.cabinNumber,
-        deckNumber: deckNumber ?? this.deckNumber,
-        deckname: deckname ?? this.deckname,
+        cabinNumber: cabinNumberChange.applyTo(this.cabinNumber, legacy: cabinNumber),
+        deckNumber: deckNumberChange.applyTo(this.deckNumber, legacy: deckNumber),
+        deckname: decknameChange.applyTo(this.deckname, legacy: deckname),
         excursions: excursions ?? this.excursions,
         travel: travel ?? this.travel,
         route: route ?? this.route,

@@ -1,3 +1,4 @@
+import '../field_change.dart';
 import 'route_item.dart';
 import '../documents/document_ids.dart';
 
@@ -47,6 +48,7 @@ class PortCallItem extends RouteItem {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> notesChange = const FieldChange.unchanged(),
   }) =>
       PortCallItem(
         id: id ?? this.id,
@@ -55,7 +57,7 @@ class PortCallItem extends RouteItem {
         arrival: arrival ?? this.arrival,
         departure: departure ?? this.departure,
         allAboard: allAboard ?? this.allAboard,
-        notes: notes ?? this.notes,
+        notes: notesChange.applyTo(this.notes, legacy: notes),
         documentIds: documentIds ?? this.documentIds,
         updatedAtUtc: identical(updatedAtUtc, _unset)
             ? this.updatedAtUtc

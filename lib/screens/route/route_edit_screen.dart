@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import '../../widgets/cruise_location_selector.dart';
 import '../../store/cruise_store.dart';
+import '../../models/field_change.dart';
 import '../../models/route/route_item.dart';
 import '../../models/route/port_call_item.dart';
 import '../../models/route/sea_day_item.dart';
@@ -66,21 +67,22 @@ class _RouteEditScreenState extends State<RouteEditScreen> {
     }
     final s = CruiseStore();
     await s.load();
-    final latestItem = s.getById<RouteItem>(widget.routeItemId) ?? it;
+    final latestItem = s.getById<RouteItem>(widget.routeItemId);
+    if (!mounted) return;
     late RouteItem next;
-    if (latestItem is PortCallItem) {
+    if (latestItem is PortCallItem && it is PortCallItem) {
       next = latestItem.copyWith(
-        date: _date ?? latestItem.date,
-        locationId: _locationId,
-        arrival: _arrival,
-        departure: _departure,
-        allAboard: _allAboard,
-        notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+        date: _date == it.date ? null : _date,
+        locationId: _locationId == it.locationId ? null : _locationId,
+        arrival: _arrival == it.arrival ? null : _arrival,
+        departure: _departure == it.departure ? null : _departure,
+        allAboard: _allAboard == it.allAboard ? null : _allAboard,
+        notesChange: FieldChange.text(it.notes, _notes.text),
       );
-    } else if (latestItem is SeaDayItem) {
+    } else if (latestItem is SeaDayItem && it is SeaDayItem) {
       next = latestItem.copyWith(
-        date: _date ?? latestItem.date,
-        notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+        date: _date == it.date ? null : _date,
+        notesChange: FieldChange.text(it.notes, _notes.text),
       );
     } else {
       return;

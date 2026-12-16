@@ -2,7 +2,7 @@
 
 ## Evidence boundary and authority
 
-This inventories source and configuration, not successful test/build runs. No Flutter/Dart, generator, test, build, dependency-installation, device, CI, or remote WebDAV operation was executed during Phase 1. [AGENTS.md](../../AGENTS.md) is authoritative for agents.
+The inventory describes source and configuration. Reported maintainer runs are identified separately. No Flutter/Dart, generator, test, build, dependency-installation, device, CI, or remote WebDAV operation was executed during Phase 1. [AGENTS.md](../../AGENTS.md) is authoritative for agents.
 
 Human commands below are documentation for maintainers. They are never permission for a coding agent to execute them, including through another shell, script, subprocess, build tool, or CI trigger.
 
@@ -10,7 +10,7 @@ The documentation-only scope of Phase 1 is historical task context, not a perman
 
 ## Existing implementation: test inventory
 
-There are 13 Dart test files directly under `test/`; `widget_test.dart` has no tests. There are no `integration_test/`, `test_driver/`, `test/helpers/`, or `test/fixtures/` directories in the inspected repository.
+The table lists selected tests under `test/`. There are no `integration_test/`, `test_driver/`, `test/helpers/`, or `test/fixtures/` directories in the inspected repository.
 
 | Source | Statically observed coverage |
 | --- | --- |
@@ -26,13 +26,32 @@ There are 13 Dart test files directly under `test/`; `widget_test.dart` has no t
 | [pending_share_assignment_screen_test.dart](../../test/pending_share_assignment_screen_test.dart) | URL link-only/snapshot assignment interaction using fakes. |
 | [temporal_list_item_test.dart](../../test/temporal_list_item_test.dart) | Past/current/upcoming and scroll-target rules. |
 | [chronological_list_screens_test.dart](../../test/chronological_list_screens_test.dart) | List presentation and scroll behavior across route/excursion/travel. |
+| [p03_nullable_model_contract_test.dart](../../test/p03_nullable_model_contract_test.dart) | Explicit clears, legacy controls, `FieldChange`, equality, serialization and unrelated fields across 12 models. |
+| [p03_editor_nullable_mutation_test.dart](../../test/p03_editor_nullable_mutation_test.dart) | Actual saves through the cruise, port call, hotel and excursion editors with mocked preferences and secure storage. |
 | [widget_test.dart](../../test/widget_test.dart) | Empty placeholder; no root-app smoke coverage. |
 
 Helpers are embedded in test files: SharedPreferences mocks, fake settings, in-memory WebDAV, injected runners/controllers, and temporary PDF files. The WebDAV transport test uses `_DavServer` and `_LoopbackHttpOverrides`, and imports `legacyLocationPayload` from the migration test. This provides component integration coverage, not native device end-to-end coverage.
 
+### Nullable mutations and editor saves
+
+[Stage C accepted P03.3](implementation-plan.md#nullable-field-validation) for the working tree based on `c1369a2`. The maintainer observed 34 defect-specific failures and 38 passing controls before correction. After migration, 77 model tests and 14 editor tests passed. The full suite passed all 244 tests and the analyzer reported “No issues found”. The independent architectural review accepted this scope.
+
+To repeat the checks, a human maintainer can run the following commands with synthetic fixtures and no production WebDAV configuration.
+
+```sh
+flutter test test/p03_nullable_model_contract_test.dart
+flutter test test/p03_editor_nullable_mutation_test.dart
+flutter test
+flutter analyze
+```
+
+The save tests inspect persisted data, including hidden tombstones, undisplayed hotel fields, precise amounts and payment history. Rejected edits must leave the stored payload unchanged. Model coverage includes all seven travel subtypes. Direct editor coverage for the other six travel subtypes and sea days remains pending, as does full concurrent-write validation.
+
+P06 and P10 must test the [approved payment rules](target-architecture.md#excursion-payment-editing) at command and editor level. Cover clearing without a plan, confirmation and cancellation for an unpaid plan, blocking after a payment, safe correction of a mistaken status and a payment recorded between confirmation and save. Check localized messages, preserved history and stored results after reload.
+
 ## Architecture 2.0 regression review
 
-The inventory above describes current tests. Follow the [focused batches](implementation-plan.md#regression-gates) and [bug-fix skill](../../.agents/skills/bug-fix/SKILL.md). P01 is a test-only TB-004 batch. Observe attempted destructive effects on synthetic doubles through full sync and standalone cleanup. Stop for actual maintainer evidence and separate P02 authorization. Schedule later defect tests immediately before the corresponding fixes. Do not accumulate unrelated expected failures, skip valid regressions or accept compilation failures as RED.
+The inventory above describes current tests. Follow the [focused batches](implementation-plan.md#regression-gates) and [bug-fix skill](../../.agents/skills/bug-fix/SKILL.md). [P01 and P02](implementation-plan.md#tb-004-validation) established the regression sequence for TB-004. Continue to check destructive effects on synthetic doubles through full sync and standalone cleanup. Schedule later defect tests immediately before the corresponding fixes. Do not accumulate unrelated expected failures, skip valid regressions or accept compilation failures as RED.
 
 Document changed expectations explicitly with the corresponding authorized correction. Preserve every valid assertion and add separate checks of full committed state and visible projections.
 

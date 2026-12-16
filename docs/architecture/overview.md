@@ -46,6 +46,12 @@ List screens include chronological status styling and selection of a current/upc
 
 Cruise, excursion, route, travel, and location records use `updatedAtUtc`/`deletedAtUtc`. Document records instead use `updatedAt` and a `deleted` flag. Do not equate these lifecycle representations.
 
+### Nullable field edits
+
+[P03.3](implementation-plan.md#nullable-field-validation) added [`FieldChange<T extends Object>`](../../lib/models/field_change.dart) to 34 fields across Cruise, Ship, Excursion, both route types and all seven travel subtypes. Editors use optional `copyWith` arguments such as `decknameChange`. Omission or `unchanged` retains the latest value, `set` accepts a non-null value including zero, and `clear` removes the value. Legacy arguments retain their null semantics. Supplying a non-null legacy value alongside an explicit `set` or `clear` for the same field raises `ArgumentError`. Location and sync timestamp sentinels, JSON shapes and equality are unchanged by P03.3.
+
+The [cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L88) uses the full active record to retain hidden children. The [travel editor](../../lib/screens/travel/travel_edit_screen.dart#L164) omits undisplayed fields such as `HotelItem.company`. The [excursion editor](../../lib/screens/excursions/excursion_edit_screen.dart#L429) preserves untouched plans and checks rebuilt plans through [`Excursion.checkedPaymentPlan`](../../lib/models/excursion.dart#L55). Clearing a price currently requires no plan, no plan edits and an empty resulting currency. See the [approved payment rules](target-architecture.md#excursion-payment-editing) for the remaining work.
+
 ## Existing implementation: state and ownership
 
 [CruiseStore](../../lib/store/cruise_store.dart) extends `ChangeNotifier`, loads/persists the cruise aggregate, maintains an ID index, exposes visible/active records, updates nested entities, and coordinates sync. `upsertCruise`, `upsertExcursion`, `upsertTravelItem`, and `upsertRouteItem` are domain mutation entry points.
@@ -84,7 +90,7 @@ Keep business logic out of widgets, resolve entities through stores using IDs, e
 
 ### Approved transition
 
-P06 introduces targeted commands. P09 moves ownership to one application composition root and injects both stores and one coordinator into production consumers. P10 couples local activation with validated publication, draft protection and removal of obsolete reloads. See [composition and editing](implementation-plan.md#composition-and-editing) and [activation boundaries](implementation-plan.md#activation-and-retirement). No parallel writer is permitted. Preserve production import, attachment and share flows. The experimental `feature/document-assistant` branch has no compatibility or release role.
+P06 targeted commands and P10 editor integration will reuse `FieldChange` and enforce the approved payment rules. P09 moves ownership to one application composition root and injects both stores and one coordinator into production consumers. P10 couples local activation with validated publication, draft protection and removal of obsolete reloads. See [composition and editing](implementation-plan.md#composition-and-editing) and [activation boundaries](implementation-plan.md#activation-and-retirement). No parallel writer is permitted. Preserve production import, attachment and share flows. The experimental `feature/document-assistant` branch has no compatibility or release role.
 
 ## Known deviations
 
@@ -94,4 +100,4 @@ Static ARB comparison found 217 German and 218 English text keys; `cruisePlanner
 
 ## Unverified risks and future recommendations
 
-Cross-instance stale state and concurrent persistence effects require controlled investigation (TB-005). `Cruise.deckname` is serialized but absent from equality properties (TB-007); its runtime consequences are not established here. Use focused regressions before authorized corrections. The approved target grants no independent authority for a refactor or legacy cleanup.
+Cross-instance stale state and concurrent persistence effects require controlled investigation (TB-005). [P03.2](implementation-plan.md#tb-007-validation) restored `deckname` equality. P03.3 covers selected editor save paths. Full concurrent-write protection and remaining editor integration coverage are pending. Use focused regressions before authorized corrections. The approved target grants no independent authority for a refactor or legacy cleanup.

@@ -1,6 +1,6 @@
 # Cruise Planner 2.0 implementation and migration plan
 
-**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1 and [TB-007 validation](#tb-007-validation) for P03.2.
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1, [TB-007 validation](#tb-007-validation) for P03.2 and [nullable field validation](#nullable-field-validation) for P03.3.
 
 [Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
 
@@ -32,13 +32,14 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P03 | TB-003, TB-005, TB-007, TB-019 strict codecs and model contracts | P02 | Open | Invalid local and remote inputs cannot become save bases. Legacy fixtures round-trip. Equality and explicit clearing agree with serialization. |
 | P03.1 | TB-003 local document metadata corruption protection | P02 | Completed | Invalid local metadata blocks mutations and retains the exact stored value. Valid and legacy records remain writable. [Stage C accepted the local correction](#tb-003-local-validation). |
 | P03.2 | TB-007 cruise equality | P02 | Completed | Cruises differing only in `deckname` compare unequal, including a missing versus a populated name. [Stage C accepted the correction](#tb-007-validation). |
+| P03.3 | TB-005 nullable model mutations and editor saves | P02 | Completed | [Stage C accepted](#nullable-field-validation) explicit clearing across 34 model fields, compatible legacy calls and the tested editor safeguards. |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
-| P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. |
+| P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. Enforce the [payment editing rules](target-architecture.md#excursion-payment-editing) on current state. |
 | P07 | TB-004, TB-005, TB-017–TB-019 document lifecycle, imports and assignment | P06 | Pending | Five owners share final-unlink rules. Concurrent imports deduplicate safely. Interrupted assignments replay once. Retention and explicit restoration preserve history. |
 | P08 | TB-001, TB-005, TB-018 durable sync coordinator | P04 | Pending | Single flight, bounded retries, restart, manual join and revision-aware acknowledgments work with delayed fake IO. |
 | P09 | TB-005, TB-017–TB-019 composition root and consumer migration | P05, P07, P08 | Pending | Every consumer uses the same injected authorities. No independent writable fallbacks or screen-owned disposal in the replacement path. |
-| P10 | TB-001, TB-005, TB-017–TB-019 reactive UI and exclusive local cutover | P09 | Pending | Platform durability verified. Both stores publish consistently, drafts and back-stack views survive updates, legacy writers and timers disconnected. |
+| P10 | TB-001, TB-005, TB-017–TB-019 reactive UI and exclusive local cutover | P09 | Pending | Platform durability verified. Both stores publish consistently, drafts and back-stack views survive updates, legacy writers and timers disconnected. Verify localized payment confirmation, blocking and correction flows. |
 | P11 | TB-001, TB-002, TB-005, TB-017, TB-018 cruise and document reconciliation | P10 | Pending | Both loss patterns prevented in both directions and nested paths. Legitimate deletes and unlinks survive. Repeated merges converge. |
 | P12 | TB-001–TB-003, TB-018 protected WebDAV adapter and backups | P11 | Pending | Conditional writes, exact prior bytes, race detection, cancellation and safe refusal on missing guarantees verified. |
 | P13 | TB-018, TB-019 adaptive compression and transfer integrity | P12 | Pending | Bounded original and GZIP transfers verify decoded length and hash, preserve good copies and reuse unchanged originals. |
@@ -83,9 +84,22 @@ P03.2 covers the working tree based on `13766b6`. The maintainer reported the fo
 | Stage A RED | Both expected comparisons failed with IDs and timestamps held constant. Two different names compared equal, as did `null` and a populated name. All 5 positive controls passed. |
 | Stage B GREEN | All 7 unchanged regression tests passed. The controls cover equal values and hash codes, map round-trips and `copyWith` for a populated name. |
 | Full suite and analysis | 153 tests passed. `flutter analyze` reported “No issues found”. |
-| Independent review | Approved. The production diff added only `deckname` to [Cruise.props](../../lib/models/cruise.dart#L145). |
+| Independent review | Approved. The production diff added only `deckname` to [Cruise.props](../../lib/models/cruise.dart#L149). |
 
 **Stage C decision.** P03.2 is complete and [TB-007](../technical-backlog.md#tb-007-cruisedeckname-missing-from-equality-properties) is resolved. P03 remains open. Serialization, deserialization and nullable field semantics are unchanged.
+
+## Nullable field validation
+
+P03.3 covers the working tree based on `c1369a2`. Editors passed `null` for deliberately emptied fields. Legacy `copyWith` retained their previous values. The maintainer reported the following results with synthetic data.
+
+| Checkpoint | Observed result |
+| --- | --- |
+| Stage A RED | 34 expected field-specific failures and 38 passing positive controls. |
+| Stage B GREEN | All 77 [model tests](../../test/p03_nullable_model_contract_test.dart) passed. The 34 regressions now use typed changes, the 38 controls remain and 5 new tests cover the shared contract. All 14 [editor integration tests](../../test/p03_editor_nullable_mutation_test.dart) passed. |
+| Full suite and analysis | 244 tests passed. `flutter analyze` reported “No issues found”. |
+| Independent architectural review | The architect accepted the production diff and reviewed [FieldChange](../../lib/models/field_change.dart) and both test files in full. The migration preserved the original assertions, legacy null semantics, equality, serialization round-trips and unrelated fields. |
+
+**Stage C decision.** P03.3 is complete. The reviewed save paths preserve untouched numeric precision, reject invalid and non-finite numeric input, and protect hidden cruise tombstones, undisplayed hotel fields and recorded payment details in the tested scenarios. Blocking removal of an unpaid plan is accepted temporarily. [P06 and P10](#composition-and-editing) own the remaining payment behavior and editor coverage. [TB-005](../technical-backlog.md#tb-005-multiple-cruisestore-instances-and-stale-stateconcurrent-write-risks) remains open for concurrent writes and ownership. P03 remains open until the remaining strict codec, remote input and legacy round-trip criteria are met.
 
 ## Source evidence
 
@@ -94,7 +108,7 @@ The [technical backlog](../technical-backlog.md) distinguishes reported losses f
 | Baseline evidence | Consequence for implementation |
 | --- | --- |
 | [CruiseStore](../../lib/store/cruise_store.dart#L578) replaces aggregates and lists. Its [visible projection](../../lib/store/cruise_store.dart#L744) filters children. [Cruise attachment](../../lib/services/documents/document_attachment_service.dart#L38) writes that projection back. | Exercise independent stale writers and hidden tombstones offline. Static inventory found 31 CruiseStore construction sites across 18 production files and 10 DocumentStore calls. These counts describe source sites only. |
-| [Cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L85) falls back to a stale object. Before P03.2, [Cruise](../../lib/models/cruise.dart#L138) omitted `deckname` from equality. Several nullable `copyWith` fields keep the old value on null. | Test deletion during editing, explicit clears and equality with controlled timestamps. |
+| Before P03.3 the cruise editor could reuse a stale record and nullable edits could retain cleared values. The [current editor](../../lib/screens/details/cruise_edit_screen.dart#L88) reloads the full active record and preserves hidden children. | Retain [P03.3 coverage](#nullable-field-validation). Test deletion and concurrent writes across all command and editor paths. |
 | [Aggregate](../../lib/sync/cruise_sync_service.dart#L134) and [child](../../lib/sync/cruise_sync_service.dart#L354) shortcuts can accept missing or older records. [Baseline save](../../lib/sync/cruise_sync_service.dart#L54) precedes [document work](../../lib/sync/app_sync_service.dart#L159) and [local application](../../lib/store/cruise_store.dart#L694). | Reproduce both merge levels and interrupt each acknowledgment boundary. A valid location graph alone cannot establish completeness. |
 | Before P03.1, [DocumentStore](../../lib/store/document_store.dart#L111) skipped invalid records and could return an empty map on corruption. [Remote metadata](../../lib/services/documents/document_remote_store.dart#L73) uses an unconditional write. [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L57) reuses one analysis. Before P02 this included destructive cleanup. | Keep [phase 6](../../lib/services/documents/document_sync_execution_service.dart#L276) non-destructive. Validate entire collections and replan after confirmed transitions. |
 | [Import](../../lib/services/documents/document_import_service.dart#L178) can reuse an unchecked hash. [Assignment](../../lib/services/documents/cruise_document_section_service.dart#L97) follows metadata persistence. [URL and PDF assignment](../../lib/screens/share/pending_share_assignment_screen.dart#L210) spans separate operations. | Verify bytes and make assignment recovery independent of screen lifetime. |
@@ -116,6 +130,7 @@ If a correction moves earlier, move its Stage A gate with it. Capture the old fa
 | P01 → P02, TB-004 | [Reproduced](#tb-004-validation) with both deletion flags set and a live owner, a restore and relink after planning, or unverified retention and cross-device safety. Maintainers can rerun both paths with `flutter test test/tb004_unsafe_cleanup_test.dart`. |
 | P03.1, TB-003 local | [Reproduced and validated](#tb-003-local-validation) for malformed, duplicate and individually invalid local records. |
 | P03.2, TB-007 | [Reproduced and validated](#tb-007-validation) with only the deck name changed. |
+| P03.3, TB-005 | [Reproduced and validated](#nullable-field-validation) explicit clears for 34 model fields. Preserve the original assertions when moving to targeted commands. |
 | P03, TB-003 remote | Exercise unsafe follow-on writes after invalid remote reads. |
 | P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
 | P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |
@@ -136,9 +151,13 @@ In P09, build the dependency graph in [main.dart](../../lib/main.dart) and a sma
 
 Use the [consumer map](overview.md#existing-implementation-entry-and-navigation) to migrate Home, Hub, details, lists and editors by domain, then location selection, the five document sections, assignment, URL capture, sync progress and settings. Include service factories and fallback constructors. Only the root disposes authorities. Preserve the existing native intake initialization and queue ownership.
 
-P06 commands address cruise ID, child type and ID, or a typed owner plus document ID. Separate create, update and delete. Use typed changes with unchanged, set and explicit clear states. Apply to current full records, validate live parents and targets, and make repeated requests idempotent. Scope full replacement to initialization, migration or recovery. Test all seven travel subtypes, stop IDs, location references, ship fields and date ranges. Keep price, currency and payment plan consistent. Payment parts lack stable IDs, so treat competing plan edits as a group until a finer contract is reviewed.
+P06 commands address cruise ID, child type and ID, or a typed owner plus document ID. Separate create, update and delete. Reuse [`FieldChange<T>`](../../lib/models/field_change.dart) for unchanged, set and explicit clear operations. Apply to current full records, validate live parents and targets, and make repeated requests idempotent. Scope full replacement to initialization, migration or recovery. Test all seven travel subtypes, stop IDs, location references, ship fields and date ranges. Keep price, currency and payment plan consistent. Payment parts lack stable IDs, so treat competing plan edits as a group until a finer contract is reviewed.
 
-P10 editors compare normalized original, draft and latest values per field. Preserve untouched current values and accept identical edits once. For divergent edits show a localized choice, then revalidate against the current revision. Preserve input on notifications and reject saves to deleted entities. Keep immediate creation and cancellation unchanged. Populate both stores and indexes before notifying either via `ChangeNotifier`. Test metadata-only updates and open and covered routes. Replace reloads only when those observations work. Maintain German and English ARBs through the [maintainer procedure](validation.md#external-human-maintainer-procedure).
+P06 must enforce the [payment editing contract](target-architecture.md#excursion-payment-editing) against the current payment group. Allow clearing a price without a plan. Require explicit confirmation to remove a price and unpaid plan together. Recheck for recorded payments before applying confirmation and block destructive removal if any exist. Support an explicit, safe correction of a mistaken payment status. Test all paths, including a payment recorded after confirmation and preservation of payment history.
+
+P10 editors compare normalized original, draft and latest values per field and pass `FieldChange` values to P06 commands. Preserve untouched current values and accept identical edits once. For divergent edits show a localized choice, then revalidate against the current revision. Preserve input on notifications and reject saves to deleted entities. Keep immediate creation and cancellation unchanged. Populate both stores and indexes before notifying either via `ChangeNotifier`. Test metadata-only updates and open and covered routes. Replace reloads only when those observations work. Maintain German and English ARBs through the [maintainer procedure](validation.md#external-human-maintainer-procedure).
+
+P10 must present localized confirmation, cancellation, blocked removal and deliberate status correction for excursion payments. Add [editor regressions](validation.md#nullable-mutations-and-editor-saves) for the approved decisions and verify that cancellation, stale confirmations and rejected edits leave stored history intact.
 
 ### Local commit and recovery
 

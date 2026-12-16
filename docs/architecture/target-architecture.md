@@ -1,6 +1,6 @@
 # Cruise Planner — Target Architecture 2.0
 
-**Status** — Architecture and P00 technical directions approved. Application implementation and runtime validation pending.
+**Status** — Architecture and P00 technical directions approved. Implementation is in progress. See the [phase tracker](implementation-plan.md#phase-tracking) for completed work and pending validation.
 **Approved direction:** 2026-12-15, extended following the document audit on 2026-12-16  
 **Tracking:** [TB-001 — Multi-device itinerary and excursion loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss)  
 **Working branch:** `fix/TB-001-multi-device-sync-data-loss`
@@ -107,13 +107,27 @@ await store.updateExcursion(
 );
 ```
 
-Actual names and signatures are subject to technical design. Commands must distinguish absent fields from explicit null/clear operations. Apply only intended changes to the current entity. Do not write old form values for unchanged fields, or use a deleted entity's original snapshot as a fallback. Keep full internal records including tombstones separate from filtered UI projections. Limit full-state replacement to controlled internal initialization, migration or recovery operations.
+Actual names and signatures are subject to technical design. P06 targeted commands and P10 editors must reuse the [P03.3 `FieldChange<T>` contract](../../lib/models/field_change.dart). For nullable fields, `unchanged` preserves the current value, `set` supplies a non-null value and `clear` explicitly removes it. Invalid input must never become a clear operation. Apply only intended changes to the current entity. Do not write old form values for unchanged fields, or use a deleted entity's original snapshot as a fallback. Keep full internal records including tombstones separate from filtered UI projections. Limit full-state replacement to controlled internal initialization, migration or recovery operations.
 
 Keep drafts intact across notifications and sync results. Preserve unrelated concurrent changes and require an explicit user choice when the same edited field has conflicting values. Recheck that choice against current state. Reject silent resurrection of a deleted entity and explain the rejection through localization. Preserve current immediate creation and cancellation behavior for the initial release, including existing document and location interactions.
 
 Remove obsolete reload workarounds after all consumers are migrated and reactive behavior is validated. Retain legitimate initialization, explicit recovery and lifecycle refresh where technically required.
 
 Attach and detach commands identify the cruise, owner type, owner ID and document ID. Resolve the current owner and document, reject stale or deleted targets and change only the requested link and associated lifecycle and sync state. Repeating the same command must not duplicate a link or restart retention. Preserve hidden children, unrelated links and pending edits. Apply this contract to Cruise, Excursion, TravelItem, PortCall and SeaDay, including owner deletion and share assignment.
+
+### Excursion payment editing
+
+**Binding target for P06 and P10.** Treat price, currency and payment plan as one group when resolving competing edits. Never silently overwrite or delete payment history.
+
+| Current payment state | Required behavior |
+| --- | --- |
+| No plan | Allow the user to clear the price. |
+| Plan exists and no payment is recorded | Require explicit user confirmation before removing the price and plan together. Cancellation preserves both. |
+| A payment is recorded | Block destructive removal of either the price or the payment plan. |
+
+A user must be able to correct an accidentally recorded payment status through a separate, deliberate and safe action. Preserve payment history through that correction. Revalidate each decision against current data before committing. Provide localized messages and regression tests for both targeted commands and editor interactions.
+
+**Current implementation.** [P03.3](implementation-plan.md#nullable-field-validation) protects recorded payments in the tested scenarios. The [editor](../../lib/screens/excursions/excursion_edit_screen.dart#L452) currently allows price removal only when there is no plan, no plan edit and no remaining currency. The block on removing an unpaid plan is temporary. Confirmation for unpaid plans and explicit status correction remain pending.
 
 ## 6. Local persistence and coordinated recovery
 
@@ -311,6 +325,7 @@ Use synthetic or explicitly authorized anonymized fixtures only. Verify committe
 | Local concurrency | Independent commands preserve both changes without WebDAV, including unrelated cruises. |
 | Reactive UI | Local and remote updates appear in open and back-stack views without navigation-triggered reload workarounds. |
 | Editors | Save only changed fields. Preserve unrelated concurrent edits and drafts. Reject silent resurrection. |
+| Excursion payments | Verify [all payment states](#excursion-payment-editing), localized confirmation and cancellation, safe status correction and protection against stale confirmations. |
 | Tombstones | Root edits and document operations retain hidden child tombstones. |
 | Persistence | Failed writes, malformed state, interruptions and migration never silently reset data or publish uncommitted changes. |
 | Offline scheduling | Coalesce multiple changes. Pending work survives navigation and disposal and resumes on restart. |

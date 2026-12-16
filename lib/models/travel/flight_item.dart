@@ -1,4 +1,5 @@
 
+import '../field_change.dart';
 import 'base_travel.dart';
 
 class FlightItem extends TravelItem {
@@ -68,6 +69,12 @@ class FlightItem extends TravelItem {
     List<String>? documentIds,
     Object? updatedAtUtc = _unset,
     Object? deletedAtUtc = _unset,
+    FieldChange<String> notesChange = const FieldChange.unchanged(),
+    FieldChange<num> priceChange = const FieldChange.unchanged(),
+    FieldChange<String> currencyChange = const FieldChange.unchanged(),
+    FieldChange<String> carrierChange = const FieldChange.unchanged(),
+    FieldChange<String> flightNoChange = const FieldChange.unchanged(),
+    FieldChange<String> recordLocatorChange = const FieldChange.unchanged(),
   }) =>
       FlightItem(
         id: id ?? this.id,
@@ -75,12 +82,12 @@ class FlightItem extends TravelItem {
         end: end ?? this.end,
         from: from ?? this.from,
         to: to ?? this.to,
-        notes: notes ?? this.notes,
-        price: price ?? this.price,
-        currency: currency ?? this.currency,
-        carrier: carrier ?? this.carrier,
-        flightNo: flightNo ?? this.flightNo,
-        recordLocator: recordLocator ?? this.recordLocator,
+        notes: notesChange.applyTo(this.notes, legacy: notes),
+        price: priceChange.applyTo(this.price, legacy: price),
+        currency: currencyChange.applyTo(this.currency, legacy: currency),
+        carrier: carrierChange.applyTo(this.carrier, legacy: carrier),
+        flightNo: flightNoChange.applyTo(this.flightNo, legacy: flightNo),
+        recordLocator: recordLocatorChange.applyTo(this.recordLocator, legacy: recordLocator),
         documentIds: documentIds ?? this.documentIds,
         updatedAtUtc: identical(updatedAtUtc, _unset)
             ? this.updatedAtUtc
