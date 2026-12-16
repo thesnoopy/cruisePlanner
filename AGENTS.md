@@ -48,7 +48,9 @@ Communicate with the user in German. Write technical/agent prompts, source code,
 - Keep screens/widgets focused on presentation, form interaction, and navigation. Do not introduce business logic into widgets.
 - Business logic belongs in stores, services, models, extensions, or clearly bounded helpers. Keep domain models simple and coherent.
 - Prefer IDs in navigation; screens resolve current data through the store rather than passing complete domain objects.
-- The store is the central domain authority/source of truth. The current implementation has multiple `CruiseStore` instances, not one globally observed store; preserve their existing load/reconciliation behavior and do not assume cross-instance notifications.
+- **Current implementation.** Multiple `CruiseStore` instances have independent snapshots and notifications. Keep existing load and reconciliation safeguards on legacy paths until their explicitly authorized replacements are validated. Never assume cross-instance notifications.
+- **Approved target.** The application composition root owns one writable `CruiseStore`, one writable `DocumentStore` and one shared Sync Coordinator. Inject them explicitly. Screens must never create or dispose these authorities. Apply targeted commands to current full records, including hidden tombstones. Keep filtered projections read-only.
+- **Transition.** Never introduce parallel writable authorities, dual writes or independent writable fallbacks. Require the approved [integrity contracts and activation gates](docs/architecture/implementation-plan.md) and their validation before activating replacement persistence or synchronization. Never expose incomplete implementations to production data. Retire reload workarounds only after all affected consumers use validated reactive publication and reconciliation.
 - Services encapsulate IO and platform-specific operations. Preserve the existing UI structure unless the authorized task requires a change.
 
 See [overview](docs/architecture/overview.md) for the source map, navigation, and known deviations.
@@ -59,6 +61,8 @@ See [overview](docs/architecture/overview.md) for the source map, navigation, an
 - Change SharedPreferences/JSON structures compatibly. If an authorized change cannot be compatible, implement an explicit migration. Keep JSON stable, consistent, and understandable.
 - Preserve schema validation, migration behavior, entity identities, timestamps, tombstones, and reference integrity. Do not infer the payload schema from a storage-key suffix.
 - Do not introduce an additional persistence authority or silently change existing data flows.
+- The target stores versioned cruise and document JSON in immutable generations with a shared commit pointer and recoverable intent. Commit both domains and pending work together before reporting success. Verify filesystem durability on each target platform before activation. Preserve the last known good state. Reclaim only proven obsolete generations independently of document deletion.
+- Reject incomplete, duplicate, corrupt or incompatible state as a save base. Never reset it to empty or save a partially decoded collection. After local cutover, allow legacy domain preferences only as read-only migration or recovery inputs. Never fall back automatically to older state.
 
 See [persistence and sync](docs/architecture/persistence-and-sync.md).
 
@@ -70,7 +74,8 @@ See [persistence and sync](docs/architecture/persistence-and-sync.md).
 - Treat document content as immutable where the established architecture does so; preserve the existing metadata/lifecycle operations.
 - Preserve all five document owner types: Cruise, Excursion, TravelItem, PortCall, and SeaDay.
 - Reuse the established import pipeline, deduplication, and linking behavior. Do not create another import path or owner-specific workaround when existing services apply.
-- The last unlink must produce the correct soft delete. Hard deletion and cleanup must build on the existing lifecycle logic.
+- Evaluate the last active reference across all cruises and all five owner types, including descendants of deleted parents. Distinguish active, historical and unresolved references. Coordinate imports, links, final-unlink soft deletion or pending review, owner deletion and sync obligations in one recoverable local commit.
+- Preserve identifiable, ordered lifecycle decisions and deletion tombstones permanently, including across explicit restoration. Retain originals for at least 365 days from confirmed deletion. Unknown confirmation dates prohibit removal. Expiry alone never authorizes it. Keep irreversible document cleanup disabled for the initial architecture release. Any later activation requires separate approval and validated cross-device protection through removal and recovery.
 
 See [documents](docs/architecture/documents.md).
 
@@ -79,6 +84,7 @@ See [documents](docs/architecture/documents.md).
 - Preserve native share intake; do not reintroduce a third-party intake plugin when the native bridge approach is established.
 - Keep Android/iOS behind the same Flutter-side abstraction where possible. Keep native bridges thin and `ShareIntakeService` the central Flutter intake/pending-queue layer.
 - Do not duplicate pending-queue business logic. Reuse Flutter review, assignment, import, and linking flows across targets.
+- Acknowledge assignments only after all requested local operations, including both parts of a combined URL and PDF assignment, are durably committed. Make replay idempotent. Native intake bridges and extensions must never write the authoritative state files.
 - Keep the iOS Share Extension native and lightweight, exchanging data through App Group/shared resources. Do not add unnecessary Flutter UI to the extension. The main app owns pending review, assignment, and import; preserve robust, system-compatible handoff.
 - Encapsulate Android share intents in platform code, normalize payloads for Flutter, and do not put UI logic in native intake bridges.
 
@@ -88,7 +94,9 @@ See [native share and snapshots](docs/architecture/native-share-and-snapshots.md
 
 Before any authorized sync change, account for local-only changes, remote-only changes, both sides changed, and deletion versus modification.
 
-- Preserve newer-wins behavior where implemented, including existing tie/fallback rules. Do not apply cruise conflict semantics to document sync without evidence.
+- Preserve implemented newer-wins, tie and fallback rules unless an explicitly authorized change applies an approved replacement contract. Review validator, backup, timing, baseline and retry changes explicitly. Resolve cruises and children independently. Absence alone never proves deletion. Retain cruise tombstones until explicitly approved otherwise. Preserve legitimate document unlinks and evaluate document lifecycle decisions separately. Protect conflicting versions when no reliable baseline exists.
+- Under the target contract, perform network IO on immutable revisioned snapshots outside the local commit boundary. Apply acknowledgments and baselines through that boundary, preserving intervening edits and durable pending work. Reconcile remote configuration changes explicitly.
+- Validate compatibility and conditional write requirements for every remote mutation. Verify exact backups before overwrite. Never prune remote backups automatically. Deployment requires proven server-side exclusion of incompatible writers and a separately approved production migration procedure.
 - Do not silently change ETag/timestamp handling, backup-before-overwrite behavior, baseline handling, reconciliation, or trigger/timing behavior.
 - Merge logic must not lose data. Preserve offline-safe, robust behavior and existing remote backups.
 - A suspected defect requires an explicitly scoped investigation/change; do not repair it incidentally outside the current authorized scope.
@@ -96,6 +104,7 @@ Before any authorized sync change, account for local-only changes, remote-only c
 ## 10. UI and localization safeguards
 
 - Keep UI simple and free of business logic. Do not change its structure unnecessarily.
+- Target views observe committed cruise and document changes, including metadata-only updates. Preserve drafts and unrelated concurrent edits. Save only changed fields, require the user's explicit choice on same-field conflicts and never resurrect a deleted entity from a draft. Preserve current immediate creation and cancellation behavior for the initial release.
 - Do not hardcode user-facing Flutter text; use `AppLocalizations`. Add new strings to all relevant ARB files.
 - ARBs are the source of truth. Generator execution is an external human maintainer responsibility because coding agents may not execute Flutter/Dart. Do not hand-patch generated files as a permanent workaround; report any required regeneration explicitly.
 - Preserve valid text encoding; do not introduce mojibake.
@@ -117,6 +126,10 @@ Critical processes must log understandable decisions and selected states. Avoid 
 
 ## 13. Validation and reporting
 
+For P1 data-integrity fixes follow the [bug-fix skill](.agents/skills/bug-fix/SKILL.md) in focused batches immediately before each correction. Require observed defect-specific RED, separate explicit Stage B authorization, actual maintainer-run GREEN and analyzer evidence, independent review and Stage C assessment. Preserve valid assertions. Separate new contract coverage from defect reproduction. Check committed state, visible projections, recovery and resource acknowledgments independently.
+
+Intermediate builds need not be fully usable. Keep changes coherent and reviewable, with focused tests and static checks wherever feasible. Avoid temporary adapters, UI or persistence solely for intermediate usability. Combining adjacent phases requires explicit authorization before code changes and preserves each phase's acceptance criteria. Full functional, platform and multi-device validation remains mandatory before production release.
+
 For an authorized implementation: narrow the scope, inspect relevant sources, make a small focused change, preserve existing logic, inspect affected callers, check localization/serialization/persistence as applicable, and update relevant documentation. Finish with a precise suggested English commit message; do not commit.
 
 Use only permitted static/read-only validation. Inspect Git status and diffs, and explicitly read newly created untracked files because a normal Git diff omits their contents. Check links, documented paths/symbols, and consistency against source. Preserve existing user changes and historical reports unless their modification is explicitly requested.
@@ -124,6 +137,9 @@ Use only permitted static/read-only validation. Inspect Git status and diffs, an
 Report changed files, behavior/documentation changes, evidence, validation actually performed, remaining risks, and checks left to human maintainers. Never report tests, analysis, generation, builds, or device behavior as successful when they were not run. Analysis/review results stay in the conversation unless a report file is explicitly requested.
 
 ## 14. Architecture references
+
+- [Approved Target Architecture 2.0](docs/architecture/target-architecture.md)
+- [Implementation plan, dependencies and migration gates](docs/architecture/implementation-plan.md)
 
 - [Overview and source map](docs/architecture/overview.md)
 - [Persistence, migration, and cruise synchronization](docs/architecture/persistence-and-sync.md)

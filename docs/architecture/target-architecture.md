@@ -1,13 +1,13 @@
 # Cruise Planner — Target Architecture 2.0
 
-**Status:** Approved architecture. Technical design, implementation and validation pending.  
+**Status** — Architecture and P00 technical directions approved. Application implementation and runtime validation pending.
 **Approved direction:** 2026-12-15, extended following the document audit on 2026-12-16  
 **Tracking:** [TB-001 — Multi-device itinerary and excursion loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss)  
 **Working branch:** `fix/TB-001-multi-device-sync-data-loss`
 
 ## 1. Purpose and authority
 
-The product owner approved the target for cruise and document data. Sections 3–11 define the invariants, sections 12–13 define acceptance and release gates, and section 14 identifies open design choices. The [product backlog](../product-backlog.md) tracks deferred user features. This document grants no implementation or rollout authority. [AGENTS.md](../../AGENTS.md) remains binding.
+The product owner approved the target for cruise and document data. Sections 3–11 define the invariants, sections 12–13 define acceptance and release gates, and section 14 distinguishes approved directions from outstanding engineering work. The [implementation plan](implementation-plan.md) records the P00–P18 sequence, technical contracts and evidence gates. The [product backlog](../product-backlog.md) tracks deferred user features. This document grants no implementation or rollout authority. [AGENTS.md](../../AGENTS.md) remains binding.
 
 The [overview](overview.md), [persistence and sync](persistence-and-sync.md), [documents](documents.md) and [native share and snapshots](native-share-and-snapshots.md) describe the existing system. Where a summary differs from inspected code, use the evidence in the [technical backlog](../technical-backlog.md). Implement in reviewable stages and meet the complete integrity requirements before releasing the replacement protocol.
 
@@ -109,7 +109,7 @@ await store.updateExcursion(
 
 Actual names and signatures are subject to technical design. Commands must distinguish absent fields from explicit null/clear operations. Apply only intended changes to the current entity. Do not write old form values for unchanged fields, or use a deleted entity's original snapshot as a fallback. Keep full internal records including tombstones separate from filtered UI projections. Limit full-state replacement to controlled internal initialization, migration or recovery operations.
 
-Editor drafts must not be overwritten by notifications or sync results. Different-field concurrent changes should be preserved. Define same-field conflict policy before implementation. If an entity is deleted while being edited, reject silent resurrection and provide a localized explanation. Exact UX for immediate creation, cancellation and related document/location actions remains open. Preserve current behavior unless explicitly changed.
+Keep drafts intact across notifications and sync results. Preserve unrelated concurrent changes and require an explicit user choice when the same edited field has conflicting values. Recheck that choice against current state. Reject silent resurrection of a deleted entity and explain the rejection through localization. Preserve current immediate creation and cancellation behavior for the initial release, including existing document and location interactions.
 
 Remove obsolete reload workarounds after all consumers are migrated and reactive behavior is validated. Retain legitimate initialization, explicit recovery and lifecycle refresh where technically required.
 
@@ -136,7 +136,9 @@ Resolve private persistent storage through platform APIs such as `path_provider`
 
 ### 6.2 Multi-file commits and migration
 
-Independent atomic replacements cannot commit two files as a unit. Before implementation, define a durable record of intent or equivalent recovery mechanism that identifies the affected revisions, staged originals, link changes, lifecycle decisions and pending work. A restart at any write boundary must select a consistent committed set or safely finish or roll back the interrupted operation. Reconcile uncertain outcomes before repeating effects. Never expose a half-applied import as successful or lose a committed cruise change when secondary document work fails.
+Independent atomic replacements cannot commit two files as a unit. Use immutable local state generations, a shared commit pointer and a recoverable transaction intent identifying the affected revisions, staged originals, link changes, lifecycle decisions and pending work. A restart at any write boundary must select a consistent committed set or safely finish or roll back the interrupted operation. Reconcile uncertain outcomes before repeating effects. Never expose a half-applied import as successful or lose a committed cruise change when secondary document work fails.
+
+Validate filesystem durability on each supported platform before activation. Retain the last known good generation and all generations needed by recovery or readers. Reclaim only proven obsolete state generations under the [local commit contract](implementation-plan.md#local-commit-and-recovery). This never authorizes removal of document originals, tombstones, legacy evidence or remote backups.
 
 Migrate the supported `cruises_json_v3` and `cruises_sync_baseline_v3` values and their `v1` fallbacks, plus `document_store_v1`. Validate actual schemas independently of key suffixes. Preserve unsynced changes, IDs, original SHA-256 hashes, relative paths, file sizes, timestamps, URL provenance, references and tombstones. Verify both files and their relationship to originals before recording completion. Keep the legacy sources available for recovery without allowing parallel writes. Resume an interrupted migration without replacing a newer committed revision.
 
@@ -170,7 +172,7 @@ Keep the index limited to the protocol manifest. Discover cruise resources using
 
 Each `<cruise-uuid>.json.gz` contains one independently versioned JSON envelope with the complete cruise, including all retained tombstones and document links. Validate identity against the resource name, schema, structure and referential integrity before application. Use bounded decompression and reject invalid payloads without overwriting them.
 
-Keep per-cruise baselines, ETags, revision/pending information and backups. Only transfer changed or newly discovered cruise resources where safe. Completed cruises remain discoverable and editable. Remote absence is not a delete command. Represent cruise deletion explicitly as a tombstone. Define cruise retention before any cruise cleanup. Separate resources improve isolation, but do not by themselves guarantee child-level integrity or cross-resource consistency.
+Keep per-cruise baselines, ETags, revision/pending information and backups. Only transfer changed or newly discovered cruise resources where safe. Completed cruises remain discoverable and editable. Remote absence is not a delete command. Represent cruise deletion explicitly as a tombstone. Retain cruise tombstones until explicitly approved otherwise. Never prune remote backups automatically. Separate resources improve isolation, but do not by themselves guarantee child-level integrity or cross-resource consistency.
 
 ### 7.1 Document transport
 
@@ -231,8 +233,8 @@ The migration must satisfy the following conditions.
 
 - Validate and preserve the original remote and local state, including unsynchronized changes, UUIDs, timestamps, tombstones and document references.
 - Coordinate competing first launches and migration attempts with conditional operations and a recoverable migration state.
-- Prevent old-client writes during the critical migration/cutover interval, or detect them and reconcile safely before committing the new authority.
-- Raise the legacy schema to an unsupported version for old clients while retaining a verified original backup. Prove from representative released client code and tests that the barrier prevents all relevant writes. If that proof fails, require additional verified protection before release.
+- Require server-side exclusion of incompatible writers before deployment. Cover legacy and in-flight requests across cruise, document and backup resources. Demonstrate enforcement during migration and after activation. Stop on unexpected writes and reconcile before proceeding.
+- Raise the legacy schema to an unsupported version for old clients while retaining a verified original backup. Test the barrier against representative client versions and document its limits. Server-side protection remains mandatory even when tested clients reject the schema.
 - Validate all new files and publish completion only when the new representation is consistent. Resume interrupted migration without overwriting already newer per-cruise resources.
 - Never treat a temporary error as absence or start an independent second migration blindly.
 - Define how pending edits on an old offline device are preserved upon upgrading.
@@ -241,13 +243,13 @@ For document migration, validate the legacy `documents/metadata/documents.json`,
 
 Conditionally stage and verify `documents/metadata/documents.json.gz` against the validated source revision. Coordinate its activation with the manifest, per-cruise resources and writer protection. Detect changes during migration and reconcile or stop before completion. At each recoverable stage there must be at most one writable metadata authority. After cutover the compressed resource alone is authoritative. Never merge later writes to the retired file automatically or fall back to it after an error.
 
-Exact ordering, conditional request protocol, migration ownership, rollback and recovery are open technical decisions. Do not deploy the compatibility barrier or modify production WebDAV data during design or test development. Production migration and restoration require a separately approved rollout plan.
+Review the [cutover sequence](implementation-plan.md#remote-migration-and-cutover), conditional requests, fencing, ownership and recovery on isolated synthetic systems. Never connect incomplete implementations to production WebDAV. The operational production migration procedure requires separate approval. Restoration requires its own authorization.
 
 ## 10. Central synchronization lifecycle
 
 One application-scoped coordinator owns scheduling, in-flight work, pending state, retry and completion. Screens cannot cancel pending work by disposing. Synchronize automatically on successful relevant mutations, app startup and resume, and support manual synchronization. Connectivity recovery may trigger a coalesced retry when available. Connectivity indications alone do not prove server reachability.
 
-Use durable per-cruise pending state, debouncing, single-flight operation, bounded retry with increasing delay and jitter, and finite network timeouts. Twenty offline changes must not generate twenty sequential redundant sync jobs. New mutations during a sync remain locally committed and are reconciled on completion. Schedule a follow-up only when needed. Manual sync joins or accelerates scheduled work without creating a parallel operation. Permanent configuration or compatibility errors require user action rather than endless automatic retries. Exact intervals and status UX are technical design items. Preserve document pending work as well as cruise pending work.
+Use durable per-cruise pending state, debouncing, single-flight operation, bounded retry with increasing delay and jitter, and finite network timeouts. Twenty offline changes must not generate twenty sequential redundant sync jobs. New mutations during a sync remain locally committed and are reconciled on completion. Schedule a follow-up only when needed. Manual sync joins or accelerates scheduled work without creating a parallel operation. Permanent configuration or compatibility errors require user action rather than endless automatic retries. Validate the [initial timing settings](implementation-plan.md#scheduling-and-acknowledgments) and localized status UX. Reconcile remote configuration changes explicitly before resuming publication. Preserve document pending work as well as cruise pending work.
 
 Capture immutable snapshots and revisions for network operations. Apply results through the same local commit boundary as other commands, considering intervening local mutations. Do not advance baselines independently in a way that permits a subsequent stale upload. Recover safely from uncertain upload acknowledgments, partial per-cruise success and app interruption. Editing must remain possible while the network is stalled.
 
@@ -259,7 +261,7 @@ The same coordinator durably tracks document uploads, downloads, verified availa
 
 | Operation | Required ordering and recovery |
 | --- | --- |
-| Publish a new remote link | Confirm availability of the matching file and active metadata before publishing the dependent cruise reference. Keep local edits usable while the dependency is pending. |
+| Publish a new remote link | Confirm availability of the matching file and active metadata before publishing the dependent cruise reference. Use conditional durable link reservations subject to concurrency and recovery validation. Keep local edits usable while the dependency is pending. |
 | Apply remote changes | Resolve against current local revisions and pending links. Preserve a link with unavailable content as unresolved and recover the content. Missing data cannot establish deletion. |
 | Unlink or delete | Track all affected cruises. Confirm the relevant remote link removals before propagating a destructive decision. Protect content during conflicts and re-evaluate after propagation. |
 | Partial or uncertain success | Record confirmations per resource. Recheck remote state before retrying an ambiguous write. Resume unfinished steps without undoing successful independent work or reuploading verified bytes. |
@@ -268,13 +270,13 @@ Use conditional document metadata creation and replacement with validated strong
 
 ## 11. Merge and document integrity
 
-Correct the three-way merge at both cruise and child levels. Do not bypass child resolution merely because only one aggregate differs from baseline. Distinguish absence, unchanged state, genuine updates and explicit tombstones. Prevent stale version regression and accidental physical removal. Preserve legitimate new changes, soft deletes and document unlink operations. Never blindly union document IDs. Define deterministic handling of equal or missing timestamps, concurrent same-entity updates, deletes, absent baselines and legacy data. Repeated synchronization should converge without unnecessary writes or resurrection.
+Correct the three-way merge at both cruise and child levels. Do not bypass child resolution merely because only one aggregate differs from baseline. Distinguish absence, unchanged state, genuine updates and explicit tombstones. Prevent stale version regression and accidental physical removal. Preserve legitimate new changes, soft deletes and document unlink operations. Never blindly union document IDs. Define deterministic handling of equal or missing timestamps, concurrent same-entity updates, deletes, absent baselines and legacy data. When conflicting versions lack a reliable baseline, retain them in a protected conflict state for resolution. Repeated synchronization should converge without unnecessary writes or resurrection.
 
 Validate location references and preserve child identities. A valid reference graph alone is not proof that records have not been lost.
 
 ### 11.1 Document decisions
 
-Reconcile document metadata by identity, acknowledged revisions, explicit lifecycle decisions and pending operations. Account for local-only, remote-only and simultaneous edits, deletion versus modification, restoration and concurrent linking. An absent counterpart does not prove a record is new. Never blindly transfer a one-sided tombstone as an ordinary file or apply a stale deletion solely because one flag is set. Define deterministic conflict and tie handling separately from cruise timestamps.
+Reconcile document metadata by identity, acknowledged revisions, ordered, individually identifiable lifecycle decisions and pending operations. Account for local-only, remote-only and simultaneous edits, deletion versus modification, restoration and concurrent linking. An absent counterpart does not prove a record is new. Never blindly transfer a one-sided tombstone as an ordinary file or apply a stale deletion solely because one flag is set. Define deterministic conflict and tie handling separately from cruise timestamps.
 
 Apply the following rules across every cruise and all five owner types, including descendants of a deleted cruise.
 
@@ -290,7 +292,7 @@ Apply the following rules across every cruise and all five owner types, includin
 2. **Final unlink.** Removing the final active reference initiates a coordinated soft delete. Apply the same rule to explicit detachment, child deletion and cruise deletion. Evaluate all affected IDs against the resulting full state. Commit the link change, lifecycle decision or pending review, and sync obligations recoverably. Resolve competing active links before confirming deletion.
 3. **Retention.** Preserve the file for at least **365 days after the confirmed deletion decision**. Persist the decision and its time. A retry or repeated observation must not restart or shorten retention. An uncertain date cannot establish eligibility. Maintain technical restoration during retention by validating content, owner and a new explicit decision that supersedes the deletion. Reject silent resurrection.
 4. **Eligibility review.** Expiry alone never authorizes physical deletion. Require proof of reference integrity, absence of unresolved linking or restoration, satisfied historical obligations, complete relevant remote state and confirmed unlink propagation where applicable, compatible writers, conflict protection and protection against stale offline clients.
-5. **Physical deletion.** Disable unsafe automatic cleanup until a validated concurrency and recovery design protects the entire interval between decision and removal. A final reference check alone leaves a race with other writers. Invalidate stale plans, prevent conflicting publication during removal, track local and remote outcomes independently and recover partial failures without recreating removed content.
+5. **Physical deletion.** Keep irreversible document cleanup disabled for the initial release. Never remove originals with an unknown confirmed deletion date. Any later activation requires separate approval and validated protection throughout removal and recovery. A final reference check alone leaves a race with other writers. Invalidate stale plans, prevent conflicting publication during removal, track local and remote outcomes independently and recover partial failures without recreating removed content.
 6. **Permanent history.** Preserve document deletion tombstones permanently, including after physical file removal. Retain identity and enough ordered decision history to reject stale uploads and links even after years offline. Retain prior deletion knowledge across explicit restoration. Never treat an old active copy as a restore request.
 
 ### 11.3 Local-only and disconnected installations
@@ -333,39 +335,29 @@ Use synthetic or explicitly authorized anonymized fixtures only. Verify committe
 | Concurrent writers | Race metadata publication, relink, restore and delete across devices. Preserve a verified backup, reject stale writes and cancel unsafe removal even after the initial check. |
 | Retention | Check just before and at 365 days, unknown confirmation time and overdue reviews. No early removal, automatic expiry or erasure of history. An explicit restore during retention verifies bytes and owner. Active content never expires. |
 | Remote availability | Compare a never-configured device with a temporarily offline device. Preserve local lifecycle decisions across restart. Incomplete listings, missing validators or inaccessible cruises block irreversible cleanup. |
-| Safe physical cleanup | Demonstrate protection through removal, then interrupt each local and remote step. Resume idempotently, retain permanent tombstones and reject stale uploads and links after an offline interval exceeding retention. |
+| Safe physical cleanup | For the initial release, prove every automatic and direct cleanup path preserves originals and history, including after expiry and offline return. Before any separately approved future activation, prove protection through removal, interrupt each local and remote step, resume idempotently and reject stale uploads and links. |
 | Transfer integrity | Cover original and GZIP files, compressible and incompressible PDFs, JPEG, PNG, ZIP, unknown encodings, truncated input, excessive output, wrong length and wrong hash. Protect good copies and reuse unchanged legacy bytes. |
 | Cutover | Interrupt or race migration, replay an old writer and resume an in-flight legacy operation. Verify a single writable metadata source, intact backups and no incompatible publication. |
 | Progress and retry | Preserve the cruise sync obligation through secondary failure. Distinguish skipped, pending, partial and completed work. Verify subsequent syncs converge without repeated cleanup or transfer. |
 
 ## 13. Implementation planning and gates
 
-No implementation is authorized by this document. First review it against `AGENTS.md`, existing architecture documentation, technical backlog and current source. Record explicit decisions for unresolved items and prepare a dependency-ordered migration plan with bounded, reviewable stages. Consider temporary compatibility adapters only if they cannot create a second active writer. No production rollout of an incomplete remote migration.
+The [implementation plan](implementation-plan.md#phase-tracking) defines the sequence and acceptance criteria. No phase grants implementation authority. Intermediate builds need not support complete manual use. Avoid temporary compatibility layers solely for unfinished builds. Combining dependent adjacent phases requires explicit authorization before code changes. Keep each ID and acceptance criterion. Never introduce concurrent writable authorities or expose incomplete persistence or sync to production data.
 
-Follow the established bug-analysis and bug-fix workflows. Require defect-specific regression tests and observed RED results before authorized fixes, appropriate architecture tests for new contracts, separately authorized implementation, human-run validation and independent review. Codex must not execute Flutter or Dart commands directly or indirectly, access live WebDAV or private backups, or stage, commit, push or switch branches. Existing repository restrictions apply.
+Follow the established bug-analysis and bug-fix workflows. Start with TB-004 in P01. Run [focused Stage A batches](implementation-plan.md#regression-gates) immediately before later P1 fixes. Require observed RED, separate Stage B authorization, maintainer-run GREEN and analyzer evidence, independent review and Stage C assessment. Test new architecture contracts separately. Codex must not execute Flutter or Dart commands directly or indirectly, access live WebDAV or private backups, or stage, commit, push or switch branches. Existing repository restrictions apply.
 
 ### 13.1 Dependencies and release blockers
 
-1. Reconcile [AGENTS.md](../../AGENTS.md) sections 5–9 before changes. Section 5 requires preserving current multi-store reload and reconciliation behavior. Explicitly approve its replacement and the point at which reloads can retire. Sections 6–7 require a compatible migration, one metadata authority and continuity of lifecycle operations. Specify permanent tombstones in place of current metadata removal. Section 9 requires explicit review of merge, validator, backup, timing, baseline and retry changes. Preserve section 8 native boundaries.
+1. Follow [AGENTS.md](../../AGENTS.md) and the approved [activation boundaries](implementation-plan.md#activation-and-retirement). Preserve load and reconciliation safeguards on legacy paths until their replacements are validated. Review changes to merge, validators, backups, timing, baselines and retries explicitly. Preserve native intake separation.
 2. Define commit, recovery, lifecycle and conflict contracts before wiring the two authorities. Migrate consumers, targeted commands and reactive publication together with tests for hidden tombstones and final unlink (TB-005, TB-017).
 3. Validate local migration, corruption handling, shared scheduling, result application, cruise merge and document recovery (TB-003, TB-018, TB-019). Retire obsolete writers only after recovery is proven.
 4. Validate conditional metadata writes and backups (TB-002), resource ordering, bounded compression, per-cruise transport, migration and exclusion of incompatible writers. These integrity requirements and the applicable acceptance scenarios block protocol release. Keep unrelated native corrections separately scoped unless needed for migration safety.
-5. **Cleanup gate (TB-004).** Before release, prove unsafe automatic physical cleanup is disabled. Enabling irreversible cleanup additionally requires a reviewed cross-device concurrency and recovery design and successful retention, offline, conflicting-link and interruption scenarios. Neither the beta assumption nor elapsed time waives this gate.
+5. **Cleanup gate (TB-004).** Prove irreversible document cleanup stays disabled for the initial release. Track any future activation separately under section 11.2. Complete functional, platform and multi-device validation before production release.
 
 Only after corrected application release and controlled validation should real lost data be restored. Keep original backups untouched. The separate agentic documentation-policy improvement remains deferred until the TB-001 work is complete.
 
-## 14. Open technical design decisions
+## 14. Approved directions and remaining engineering work
 
-- Concrete dependency wiring, consumer inventory and transition away from legacy writers.
-- Command API, field-level change representation and conflict semantics for editor drafts and merge ties.
-- Local envelopes, cross-file recovery mechanism, durability guarantees, backup policy and migration details on each platform.
-- Exact manifest and payload versions, encoded file naming and supported client/version matrix within the approved layout.
-- Race-safe legacy cutover, old-client write barrier and recovery from interrupted or concurrent migrations.
-- WebDAV server capability checks, ETag handling, discovery completeness and per-cruise backup/retention policy.
-- Retry timing, timeout policy, durable pending state and localized status/error UX.
-- Immediate creation and cancellation UX, and recovery of interrupted imports.
-- Decision ordering, confirmation time and legacy dates, proof of remote completeness, writer coordination through removal, and the permanent tombstone representation.
-- Adaptive compression measurement, threshold configuration, decompression bounds and safe handling of unsupported encodings.
-- Rollout order, rollback boundaries, multi-device acceptance procedure and later controlled restoration.
+The product owner approved the directions in sections 3–13 and the [P00 decision record](implementation-plan.md#approved-directions). They govern subsequent work. The experimental `feature/document-assistant` branch is excluded. Its APIs, integration and completion impose no compatibility or release requirements.
 
-These open items are not permission to reverse agreed architecture principles. Escalate any incompatibility or required scope change to the architect and product owner before implementation.
+Review concrete APIs, envelope versions, durability evidence, conflict ordering, server capabilities, reservation recovery, transfer limits and operational controls at the [specified gates](implementation-plan.md#engineering-reviews). Escalate a demonstrated incompatibility or required scope change to the architect and product owner before implementing the affected work. Technical review does not reopen approved product decisions.

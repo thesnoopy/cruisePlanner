@@ -30,6 +30,29 @@ There are 13 Dart test files directly under `test/`; `widget_test.dart` has no t
 
 Helpers are embedded in test files: SharedPreferences mocks, fake settings, in-memory WebDAV, injected runners/controllers, and temporary PDF files. The WebDAV transport test uses `_DavServer` and `_LoopbackHttpOverrides`, and imports `legacyLocationPayload` from the migration test. This provides component integration coverage, not native device end-to-end coverage.
 
+## Architecture 2.0 regression review
+
+The inventory above describes current tests. Follow the [focused batches](implementation-plan.md#regression-gates) and [bug-fix skill](../../.agents/skills/bug-fix/SKILL.md). P01 is a test-only TB-004 batch. Observe attempted destructive effects on synthetic doubles through full sync and standalone cleanup. Stop for actual maintainer evidence and separate P02 authorization. Schedule later defect tests immediately before the corresponding fixes. Do not accumulate unrelated expected failures, skip valid regressions or accept compilation failures as RED.
+
+Document changed expectations explicitly with the corresponding authorized correction. Preserve every valid assertion and add separate checks of full committed state and visible projections.
+
+| Current assertion | Required review |
+| --- | --- |
+| [Sea-day detach](../../test/sea_day_document_support_test.dart#L107) expects an active record after the sole unlink. | P07 must prove soft deletion or protected pending review, retained bytes, idempotency and continued active use when another owner exists. |
+| [Deleted excursion](../../test/app_sync_service_test.dart#L412) is omitted from the full merge. | P11 must retain its tombstone while showing only the active excursion. |
+| [Repeated unchanged sync](../../test/cruise_location_webdav_test.dart#L53) expects another PUT and new ETag. | P12–P14 must verify unchanged resources produce no overwrite or backup. Keep fresh-validator checks for real changes. |
+| [Sync stages](../../test/app_sync_service_test.dart#L33), [publication](../../test/app_sync_service_test.dart#L471) and [joined stores](../../test/app_sync_service_test.dart#L911) depend on legacy sequencing or ownership. | Preserve progress, complete indexes, shared input, durable completion, failure reporting and follow-up coverage with one coordinator and independent callers. |
+| [Local migration](../../test/cruise_location_migration_test.dart#L86), [baseline](../../test/app_sync_service_test.dart#L860) and [remote creation](../../test/cruise_location_webdav_test.dart#L114) assert legacy destinations. | Preserve legacy fixtures, one-time conversion, complete links, conditional creation and compatibility checks. Assert new committed destinations and unchanged legacy inputs where applicable. |
+| [URL section](../../test/url_document_service_test.dart#L297) asserts exact manual reload counts. | Verify reactive snapshot visibility and correct owner without navigation reloads. |
+
+New contracts need focused tests for codecs, ownership, failure injection at every commit boundary, restart, scheduling, transfer integrity, protected discovery and migration. These do not replace observed old-code failures. At Stage C record tested revision, actual targeted and full maintainer results, analyzer output, independent review and outstanding gaps.
+
+## Intermediate and release validation
+
+Keep static checks and focused automation feasible wherever technically appropriate. Adjacent phases may share an explicitly authorized integration scope with each phase's acceptance criteria preserved. Intermediate manual usability is desirable. Avoid throwaway adapters and incomplete production wiring. Report any temporarily unavailable checks. This never waives P1 evidence or activation prerequisites such as platform durability.
+
+The product owner plans comprehensive manual application and device tests after the full migration. Before release, require [all applicable acceptance scenarios](target-architecture.md#12-acceptance-and-regression-requirements) and [P18 evidence](implementation-plan.md#engineering-reviews) on Android, iOS and iPadOS, including upgrades, interruptions, stale offline devices and concurrent clients. Prove irreversible cleanup stays disabled. Use isolated synthetic environments. Release readiness grants no production migration or restoration authority.
+
 [iOS RunnerTests](../../ios/RunnerTests/RunnerTests.swift) and [macOS RunnerTests](../../macos/RunnerTests/RunnerTests.swift) have empty `testExample()` bodies. No Android native test suite was found under the application source tree.
 
 ## Existing implementation: build configuration and scripts
@@ -83,6 +106,6 @@ Tests are absent from CI, native tests are placeholders, and no direct full docu
 
 ## Unverified risks and future recommendations
 
-A green build would not establish document lifecycle safety or multi-device consistency. Future validation should prioritize TB-001 and persistence-integrity findings, then synthetic document-sync failures/concurrency and native handoff/capture cases. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
+A green build would not establish document lifecycle safety or multi-device consistency. Start with TB-004 containment, then follow the phase-specific integrity and recovery batches. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
 
 Historical `docs/*_result.md` reports and `.diff` artifacts preserve prior task states and their then-current validation status. They may retain the former instruction filename and older schema details; consult current architecture/source for the present implementation. They are intentionally unchanged.

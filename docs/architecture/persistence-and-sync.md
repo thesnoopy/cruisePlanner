@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-The following is verified by static source inspection, not by executing the application, tests, or WebDAV operations. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). User-reported multi-device data loss is recorded separately as [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss); its cause is unknown and was not investigated in Phase 1.
+The following is verified by static source inspection, not by executing the application, tests, or WebDAV operations. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). User-reported multi-device data loss is recorded separately as [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss); the initiating event remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks. The descriptions below cover current code.
 
 ## Existing implementation: storage authorities
 
@@ -56,7 +56,7 @@ The one-second debounce in `_scheduleAutoSync()`, Home's launch/resume path, and
 | Deleted versus edited | Compare deletion timestamp with the active entity's update timestamp; equal values fall back. |
 | Equal/non-deciding timestamps | `_mergeLegacyEntity()` starts from remote fields and applies fields changed only locally against baseline. A field changed on both sides remains remote. Legacy entity mergers without baseline choose local. |
 
-Cruise legacy merge excludes nested `excursions`, `travel`, `route`, and `locations`, which merge independently. `documentIds` participates in root field comparison. Locations use the entity-collection machinery and merged references are validated. Collection absence, physical removal, and soft-delete metadata must not be conflated.
+Cruise legacy merge excludes nested `excursions`, `travel`, `route`, and `locations`, which merge independently when the conflict path runs. One-sided aggregate and child shortcuts can bypass deeper comparison. `documentIds` participates in root field comparison. Locations use the entity-collection machinery and merged references are validated. Collection absence, physical removal, and soft-delete metadata must not be conflated.
 
 ## Existing implementation: ETags and backups
 
@@ -72,10 +72,16 @@ Cruise legacy merge excludes nested `excursions`, `travel`, `route`, and `locati
 
 Preserve compatibility, deterministic migration, reference integrity, serialization/copy/equality agreement, UTC sync metadata, baseline semantics, ETag conditions, and backup-before-overwrite behavior. Consider all four local/remote/edit/delete combinations. Preserve trigger timing and local reconciliation unless explicitly scoped otherwise. A merge must not lose data. Agents must never access live production data or remote WebDAV storage; explicitly authorized read-only offline diagnostics must follow [AGENTS.md](../../AGENTS.md#offline-diagnostic-data).
 
+## Approved migration boundaries
+
+- P03–P05 establish [strict local generations and recovery](implementation-plan.md#local-commit-and-recovery) and [read-only legacy migration](implementation-plan.md#preferences-migration). Verify platform durability before P10. Switch both stores together, retain legacy sources for recovery and never dual-write. Reclaim obsolete generations only under the recovery contract.
+- P08 prepares [revision-aware acknowledgments](implementation-plan.md#scheduling-and-acknowledgments). At local activation, disconnect the old scheduling and persistence paths. Preserve subsequent edits and pending work when applying confirmed remote results. Reconcile a changed remote explicitly.
+- P11–P16 replace the above merge, transport and migration paths under the [approved target](target-architecture.md). Preserve cruise tombstones until explicitly approved otherwise and never prune remote backups automatically. Conflicting versions without reliable baselines require protected resolution. The [cutover contract](implementation-plan.md#remote-migration-and-cutover) requires server-side writer exclusion and separate operational approval. No unfinished migration may access production WebDAV.
+
 ## Known deviations
 
 Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership/schema. `Cruise.props` omits `deckname` despite serialization including it (TB-007). Document synchronization does not use this cruise three-way/ETag contract; see [documents](documents.md).
 
 ## Unverified risks and future recommendations
 
-Multiple stores and nontransactional persistence remain sources of possible stale state/concurrent-write effects (TB-005). The reported itinerary/excursion loss (TB-001) cannot be attributed to merge, migration, locations, or UI state from backup sizes alone. Its first future step is an authorized offline JSON comparison, not a live synchronization experiment. Preserve the current behavior while documenting and investigating these risks separately.
+Multiple stores and nontransactional persistence remain sources of possible stale state/concurrent-write effects (TB-005). The reported itinerary/excursion loss (TB-001) cannot be attributed to merge, migration, locations, or UI state from backup sizes alone. Follow the [focused regression sequence](implementation-plan.md#regression-gates) using synthetic data. No private data comparison is required or authorized by this plan.

@@ -1,0 +1,198 @@
+# Cruise Planner 2.0 implementation and migration plan
+
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covers documentation only. No regression has been run or application change validated by this plan.
+
+[Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
+
+## Approved directions
+
+The product owner approved these directions for the initial architecture release. Later phases review mechanisms and evidence. Escalate demonstrated incompatibilities or necessary scope changes before proceeding.
+
+| Area | Binding decision | Evidence due |
+| --- | --- | --- |
+| Local state | Immutable generations, one shared commit pointer and recoverable transaction intent. Safely retain and reclaim obsolete generations independently of document deletion. | P04–P05 recovery tests and platform-specific durability proof before activation in P10 |
+| Editing | Preserve unrelated concurrent changes. Require explicit user choice on same-field draft conflicts. Preserve existing immediate creation and cancellation behavior. | P06 and P10 command and editor tests |
+| Reconciliation | Protect conflicting versions without a reliable baseline. Keep cruise tombstones until explicitly approved otherwise. Reconcile remote configuration changes explicitly. | P08, P11 and P15 |
+| Document lifecycle | Order and identify decisions, retain permanent history and prohibit physical deletion when the confirmed date is unknown. Irreversible cleanup stays disabled throughout the initial release. | P01–P02 containment, P07 lifecycle, P18 release proof |
+| Publication | Use conditional durable link reservations subject to concurrency and recovery validation. Never prune remote backups automatically. | P12 and P15 |
+| Scheduling | Start with the retry and timeout settings below and validate them under load, outages and suspension. | P08 and P18 |
+| Deployment | Prove server-side exclusion of incompatible writers. Obtain separate approval for the operational production migration procedure. | P16 and P18 |
+
+**Scope exclusion.** The historical `feature/document-assistant` branch was experimental. Do not preserve its APIs, add adapters, plan a merge or integration, change branches or make it a release dependency. Preserve the existing production import, attachment, URL, PDF and native share flows. [PB-001 and PB-002](../product-backlog.md) remain deferred. Technical restoration and stable document identity remain required. TB-006 and TB-015 are separate native work unless a demonstrated dependency requires new authorization.
+
+## Phase tracking
+
+Each row identifies a bounded review unit. Dependencies refer to the required outputs of earlier phases. P01 is the first Stage A batch. The [regression gates](#regression-gates) also apply at the first correction of each later defect, regardless of the listed dependencies. Record evidence against the actual revision before advancing status.
+
+| ID | Scope and related findings | Depends on | Status | Acceptance criteria |
+| --- | --- | --- | --- | --- |
+| P00 | Technical contracts, agent guidance and phase tracking for TB-001 and integrity dependencies | None | Documented | Instructions, current-state references, decision record, gates and phase dependencies agree. Static checks only. |
+| P01 | TB-004 focused Stage A test for unsafe cleanup, TB-012 coverage | P00 | Pending | Maintainer-observed failure demonstrates unsafe deletion on old behavior. Test-only scope, stop for separate Stage B approval. |
+| P02 | TB-004, TB-018 disable destructive cleanup in planner and executor | P01 | Pending | Full sync and standalone phase 6 preserve bytes and history even with a stale plan. Report deferral accurately. Complete Stages B and C. |
+| P03 | TB-003, TB-005, TB-007, TB-019 strict codecs and model contracts | P02 | Pending | Invalid local and remote inputs cannot become save bases. Legacy fixtures round-trip. Equality and explicit clearing agree with serialization. |
+| P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
+| P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
+| P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. |
+| P07 | TB-004, TB-005, TB-017–TB-019 document lifecycle, imports and assignment | P06 | Pending | Five owners share final-unlink rules. Concurrent imports deduplicate safely. Interrupted assignments replay once. Retention and explicit restoration preserve history. |
+| P08 | TB-001, TB-005, TB-018 durable sync coordinator | P04 | Pending | Single flight, bounded retries, restart, manual join and revision-aware acknowledgments work with delayed fake IO. |
+| P09 | TB-005, TB-017–TB-019 composition root and consumer migration | P05, P07, P08 | Pending | Every consumer uses the same injected authorities. No independent writable fallbacks or screen-owned disposal in the replacement path. |
+| P10 | TB-001, TB-005, TB-017–TB-019 reactive UI and exclusive local cutover | P09 | Pending | Platform durability verified. Both stores publish consistently, drafts and back-stack views survive updates, legacy writers and timers disconnected. |
+| P11 | TB-001, TB-002, TB-005, TB-017, TB-018 cruise and document reconciliation | P10 | Pending | Both loss patterns prevented in both directions and nested paths. Legitimate deletes and unlinks survive. Repeated merges converge. |
+| P12 | TB-001–TB-003, TB-018 protected WebDAV adapter and backups | P11 | Pending | Conditional writes, exact prior bytes, race detection, cancellation and safe refusal on missing guarantees verified. |
+| P13 | TB-018, TB-019 adaptive compression and transfer integrity | P12 | Pending | Bounded original and GZIP transfers verify decoded length and hash, preserve good copies and reuse unchanged originals. |
+| P14 | TB-001, TB-012, TB-018 manifest and per-cruise discovery | P12 | Pending | Only changed or uncertain resources transfer. Partial listings, incompatible schemas and missing manifests never trigger unsafe writes. |
+| P15 | TB-001, TB-002, TB-004, TB-017–TB-019 cross-resource publication | P13, P14 | Pending | Link reservations survive races and replay. No unverified new reference, premature deletion or redundant confirmed transfer. |
+| P16 | TB-001–TB-004, TB-018, TB-019 remote migration and cutover rehearsal | P15 | Pending | Concurrent starts, interruptions, stale writers and offline upgrades preserve one authority, exact backups and unsynced changes on isolated systems. |
+| P17 | TB-001, TB-005, TB-010, TB-018 retire obsolete writers | P16 | Pending | Static reachability and runtime ownership checks show no legacy writer. Upgrade and recovery readers still work. |
+| P18 | All applicable P1 gates and TB-012 full acceptance | P17 | Pending | Functional, platform, multi-device, recovery and protocol evidence reviewed independently. Release blockers cleared or release withheld. |
+
+## Source evidence
+
+The [technical backlog](../technical-backlog.md) distinguishes reported losses from verified source conditions. Static findings below support test design. The initiating device, baseline and event order for [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remain unknown.
+
+| Baseline evidence | Consequence for implementation |
+| --- | --- |
+| [CruiseStore](../../lib/store/cruise_store.dart#L578) replaces aggregates and lists. Its [visible projection](../../lib/store/cruise_store.dart#L744) filters children. [Cruise attachment](../../lib/services/documents/document_attachment_service.dart#L38) writes that projection back. | Exercise independent stale writers and hidden tombstones offline. Static inventory found 31 CruiseStore construction sites across 18 production files and 10 DocumentStore calls. These counts describe source sites only. |
+| [Cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L85) falls back to a stale object. [Cruise](../../lib/models/cruise.dart) omits `deckname` from equality. Several nullable `copyWith` fields keep the old value on null. | Test deletion during editing, explicit clears and equality with controlled timestamps. |
+| [Aggregate](../../lib/sync/cruise_sync_service.dart#L134) and [child](../../lib/sync/cruise_sync_service.dart#L354) shortcuts can accept missing or older records. [Baseline save](../../lib/sync/cruise_sync_service.dart#L54) precedes [document work](../../lib/sync/app_sync_service.dart#L159) and [local application](../../lib/store/cruise_store.dart#L694). | Reproduce both merge levels and interrupt each acknowledgment boundary. A valid location graph alone cannot establish completeness. |
+| [DocumentStore](../../lib/store/document_store.dart#L112) skips invalid records and can return an empty map. [Remote metadata](../../lib/services/documents/document_remote_store.dart#L73) uses an unconditional write. [Execution](../../lib/services/documents/document_sync_execution_service.dart#L56) reuses one analysis, including [hard deletion](../../lib/services/documents/document_sync_execution_service.dart#L527). | Protect bytes first. Validate entire collections and replan after confirmed transitions. |
+| [Import](../../lib/services/documents/document_import_service.dart#L178) can reuse an unchecked hash. [Assignment](../../lib/services/documents/cruise_document_section_service.dart#L97) follows metadata persistence. [URL and PDF assignment](../../lib/screens/share/pending_share_assignment_screen.dart#L210) spans separate operations. | Verify bytes and make assignment recovery independent of screen lifetime. |
+
+[Dependencies](../../pubspec.yaml) and [locked versions](../../pubspec.lock) support a small Flutter composition root. Start with `path_provider` 2.1.6, `crypto` 3.0.7, `uuid` 4.5.3, `equatable` 2.0.8 and legacy `shared_preferences` 2.5.5. Validate `webdav_client` 1.2.2 before relying on its streaming, cancellation or multistatus behavior. Evaluate the existing `http` 1.6.0 dependency if necessary. Direct use of transitive Dio or XML packages would require an explicit dependency decision. No dependency change is authorized here.
+
+## Regression gates
+
+Follow [bug analysis](../../.agents/skills/bug-analysis/SKILL.md) and [bug fix](../../.agents/skills/bug-fix/SKILL.md). Use synthetic or appropriately anonymized fixtures. P01 prepares only the TB-004 containment regression. Schedule later batches immediately before their associated correction so unrelated phases do not carry a suite of deliberately failing future tests.
+
+1. **Stage A.** Under a test-only authorization, write a focused regression against the old implementation. Give the maintainer the exact command and expected failure. Stop for the maintainer's result. Inspect actual output for a defect-specific RED. Missing evidence, an unexpected pass, a compile error or unrelated fixture failure cannot advance the gate. If reproduction is impractical, document the obstacle, alternative evidence, criteria and residual risk and obtain explicit approval before substitution.
+2. **Stage B.** Require separate explicit authorization after verified RED. Make the smallest approved correction, retain valid assertions, check callers and provide targeted and full human validation commands. Stop for actual maintainer-run GREEN, analyzer results and independent review.
+3. **Stage C.** Assess those results and review findings against the tested revision and acceptance criteria. Record gaps and outstanding authorization. Never infer closure from a written test or a single passing run.
+
+If a correction moves earlier, move its Stage A gate with it. Capture the old failure before replacing the affected API. Port the regression to the new entry point while preserving its observable guarantee. Keep passing regression coverage. New component contract tests have no artificial old-code RED requirement.
+
+| First affected work | Focused old-code evidence to obtain |
+| --- | --- |
+| P01 → P02, TB-004 | Both deletion flags set with a live reference, newly relinked owner or unproven retention. Observe attempted removal through full sync and direct cleanup using synthetic spies. Proposed maintainer command once created is `flutter test test/tb004_unsafe_cleanup_test.dart`. |
+| P03, TB-003 and separate P2 TB-007 | Malformed, duplicate or individually invalid records permit a destructive follow-on save. A deck-name-only change compares equal. |
+| P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
+| P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |
+| P07, TB-017 and TB-019 | Final child detach misses soft deletion, deleted parents retain misleading active counts, missing originals pass hash reuse, or assignment interruption leaves untracked work. |
+| P08, TB-001 and TB-018 | Pause after baseline save, fail secondary work, dispose the initiating screen and restart. Detect stale local state, lost obligations or missing document follow-up. |
+| P11, TB-001 and TB-018 | Reproduce missing routes, excursions and locations, then older children and lost document links. Reverse sides and force nested resolution. Show one-sided tombstones triggering ordinary transfers. |
+| P12–P15, TB-002, TB-019 and TB-018 | Race two metadata writers, interrupt a PUT acknowledgment, supply wrong download bytes, delay an upload and fail metadata publication. Detect overwrite, invalid acceptance or link-before-content publication. |
+
+Preserve positive controls for valid newer edits, legitimate tombstones, shared references, unlink, unchanged data, progress and sanitized errors. See [existing assertions needing review](validation.md#architecture-20-regression-review). For every batch compare committed state, visible projections, transfer history and pending work as applicable.
+
+## Implementation contracts
+
+The following mechanisms implement the approved directions. API names, field layouts, version numbers and measurement limits are proposals for engineering review.
+
+### Composition and editing
+
+In P09, build the dependency graph in [main.dart](../../lib/main.dart) and a small bootstrap under `lib/app/`. Create local IO, recovery and a shared commit coordinator first, then the two stores, services and one Sync Coordinator. Inject required interfaces through constructors and expose view dependencies through a typed Flutter scope. Keep mutable authority out of global service locators and avoid a new state framework. Resolve the current store/cleanup construction cycle with a pure reference evaluator operating on the proposed full state.
+
+Use the [consumer map](overview.md#existing-implementation-entry-and-navigation) to migrate Home, Hub, details, lists and editors by domain, then location selection, the five document sections, assignment, URL capture, sync progress and settings. Include service factories and fallback constructors. Only the root disposes authorities. Preserve the existing native intake initialization and queue ownership.
+
+P06 commands address cruise ID, child type and ID, or a typed owner plus document ID. Separate create, update and delete. Use typed changes with unchanged, set and explicit clear states. Apply to current full records, validate live parents and targets, and make repeated requests idempotent. Scope full replacement to initialization, migration or recovery. Test all seven travel subtypes, stop IDs, location references, ship fields and date ranges. Keep price, currency and payment plan consistent. Payment parts lack stable IDs, so treat competing plan edits as a group until a finer contract is reviewed.
+
+P10 editors compare normalized original, draft and latest values per field. Preserve untouched current values and accept identical edits once. For divergent edits show a localized choice, then revalidate against the current revision. Preserve input on notifications and reject saves to deleted entities. Keep immediate creation and cancellation unchanged. Populate both stores and indexes before notifying either via `ChangeNotifier`. Test metadata-only updates and open and covered routes. Replace reloads only when those observations work. Maintain German and English ARBs through the [maintainer procedure](validation.md#external-human-maintainer-procedure).
+
+### Local commit and recovery
+
+P03–P05 introduce strict codecs and a serialized commit boundary under `lib/persistence/`. Use private persistent Application Support on iOS/iPadOS and private internal application files on Android. Verify actual mappings. Preserve existing original locations through [DocumentFileStore](../../lib/services/documents/document_file_store.dart) and validated relative paths. Keep uncompressed originals outside generation reclamation.
+
+| Proposed artifact | Contents and authority |
+| --- | --- |
+| `state/<generation>/cruises.json` | Uncompressed complete cruises, domain and storage versions, commit ID and revision, per-cruise revisions, acknowledged baselines, validators, link operations and pending work by remote identity |
+| `state/<generation>/documents.json` | Same commit ID and revision, own storage and schema versions, metadata, permanent decisions, document revision, acknowledged metadata and ETag, verified files, pending operations and assignment receipts |
+| Recovery pointer, previous pointer and intent | Generation identities, expected hashes, predecessor, transaction ID, affected revisions, link and lifecycle changes, staged paths, assignment and pending operation IDs. Technical recovery information only. |
+
+Start review with storage version 1 for each file, recovery version 1, cruise schema 5, document schema 1 and protocol 2. Compare versions independently. Validate complete raw shapes, supported types, uniqueness, timestamps, paths, hashes and references before invoking tolerant model readers. Validate serialization, copying and equality together.
+
+1. Prepare immutable file staging and hashes outside the critical section. Under the local writer, resolve current records again, check revisions and compute the proposed state including pending work.
+2. Persist recoverable intent. Write both files in a fresh generation, flush, reopen and verify hashes, matching revisions and references. Publish verified immutable originals at stable paths without overwriting a good copy.
+3. Preserve the prior confirmed pointer. Durably replace the shared pointer on the same filesystem and verify it before publishing success. Independent file replacements cannot establish a shared commit. A failed or uncertain switch requires recovery before further dependent writes.
+4. Before pointer publication, retain the previous confirmed state and resolve staged work from intent. After publication, validate the entire selected generation and complete outstanding receipts idempotently. Never combine files across generations. If pointer order or integrity is ambiguous, preserve evidence and block unsafe writes. Never silently roll back acknowledged edits or initialize empty on failure.
+5. After verified commit and recovery, protect current, last known good, reader-pinned and intent-referenced generations. Reclaim only positively identified obsolete generation directories under the private state root. Recheck eligibility under the writer, tolerate interruption and retry safely. Never reclaim unknown files, originals, pending staging, legacy sources or backups through this path.
+
+Generations trade extra writes and peak space for recoverability. Test low space, concurrent readers, interrupted reclamation, rename and directory durability, process termination, device lock and partial OS restore. A successful file flush alone is insufficient proof. Before P10 require platform evidence or separately scope a minimal platform adapter if needed.
+
+### Preferences migration
+
+Read [legacy keys and schemas](persistence-and-sync.md#existing-implementation-storage-authorities) only after checking for a committed generation and unfinished intent. Freeze legacy writes during conversion. Use each v1 fallback only on verified primary absence. Preserve malformed primaries for recovery. Distinguish verified first installation from missing prior data. Reuse [deterministic location migration](../../lib/sync/cruise_persistence_migration.dart#L40). Preserve the historical [bare v3 baseline list](../../lib/sync/cruise_sync_service.dart#L47) interpretation separately from general bare lists treated as v1. Preserve original timestamps and deterministic legacy defaults.
+
+Account for all five legacy keys. Validate selected inputs, owner links, hashes, sizes, URL provenance and original inventory. Preserve missing-file records as unresolved. Keep legacy validator hints untrusted. Reconstruct pending work conservatively, including local differences and possibly advanced baselines. Protect ambiguous histories. Verify the complete generation against the sources before recording completion. Repeat only unfinished steps. Preserve legacy inputs read-only and never overwrite a newer generation. Leave unrelated settings and the native intake boundary intact.
+
+### Document lifecycle and assignment
+
+In P07, keep the [production pipeline](documents.md#existing-implementation-responsibilities-and-storage). Stage and hash bytes, verify active hash matches against actual originals and recheck deduplication and owner liveness at commit. Commit metadata, link, lifecycle decision or review, assignment receipt and pending work together. Two identical concurrent imports must retain both owners. Unknown files remain recoverable.
+
+Evaluate final active use across all five owner types and all cruises after each detach or owner deletion. Preserve historical links and protect unresolved use. A record without a known unlink may represent an interrupted import. Record decision ID, predecessors, origin, type, confirmation time and retention boundary. Order by causal history. Keep incomparable delete, relink or restore decisions protected until reconciled. A verified explicit restore references the superseded decision, live owner and matching bytes. Test retention immediately before and at 365 days, unknown dates, clock uncertainty, replay and offline return. Never restart retention on retry.
+
+Keep [ShareIntakeService](../../lib/services/share/share_intake_service.dart) as the sole pending queue. Consider additive stable item and assignment IDs with compatible legacy decoding because indexes shift. Record PDF and link completion separately when both were requested. Remove the queue item only after all durable receipts exist. On replay complete missing work or acknowledgment without duplicating effects. Preserve [native boundaries](native-share-and-snapshots.md).
+
+### Scheduling and acknowledgments
+
+P08 replaces instance timers and static in-flight state with one coordinator. Persist per-resource revision, acknowledged baseline and validator, pending operations, verified file identity, retry count, next attempt, failure category, uncertain writes and retention reviews. Coalesce obsolete revisions while retaining unlink, restore and assignment decisions. Keep pending work through disposal, restart and suspension. Trigger on commit, startup after recovery, resume, manual request and optionally connectivity recovery. Manual requests join or accelerate scheduled work.
+
+Initial settings for validation are a 1 s debounce with 10 s maximum delay, one sync run, up to two concurrent file transfers, six retries after 5 s, 15 s, 45 s, 2 min, 5 min and 15 min with ±20% jitter. Start with the [existing timeouts](../../lib/sync/webdav_client_factory.dart) of 30 s connect and 120 s send/receive, plus a bounded size-dependent overall deadline. Cancel or invalidate late operations. After exhaustion retain pending work for a later trigger. Authentication, configuration and compatibility failures need action. Report skipped, pending, partial, blocked, failed and complete states without sensitive payloads.
+
+Capture immutable local snapshot S, baseline B, remote identity, protocol epoch and revisions. Perform all network IO outside the commit boundary. Stream large files and move expensive encoding or compression off the UI isolate as measured. Allow local commands to commit while remote IO stalls. Persist an operation identity and expected content before a remote write. On acknowledgment A, reconcile changes since S against the latest local state under the same local writer. Commit the exact acknowledged A as baseline with the reconciled state, validator and remaining pending work. Acknowledge only the revisions actually covered. Replan only outstanding dependencies. A secondary failure cannot discard a confirmed cruise result.
+
+After ambiguous responses or termination, reread and verify before retrying. Never infer success from a timeout. Bind results to the remote identity and epoch. On configuration change, suspend old work, isolate its obligations, invalidate delayed results and reconcile explicitly before publishing to a new target. Clearing credentials or going offline never proves absence of remote obligations.
+
+### Merge and publication
+
+P11 resolves each cruise root, excursion, travel item, route item, location and identifiable stop independently, even on one-sided aggregate changes. Compare baseline, local and remote by ID. Preserve valid disjoint changes. Missing records retain known content or protected recovery evidence, including baseline-only records. Detect regressions against known versions, preserve ambiguous edits under clock skew and validate location references. Never infer deletion from disappearance.
+
+For genuine cruise conflicts, preserve newer-wins for comparable timestamps, including deletion time versus active update time. Review ties against the [existing fallback rules](persistence-and-sync.md#existing-implementation-conflict-rules). With a reliable baseline, retain disjoint fields and initially prefer remote on unresolved equal-time same-field sync ties, subject to explicit rule review. Without reliable ancestry, protect conflicting versions. Editor choices follow the separate explicit-choice rule. Compare document membership per owner against the baseline. Preserve legitimate unlinks and use identifiable operations to distinguish relinking. Never union ID lists blindly.
+
+Reconcile documents separately by ID, original hash, acknowledged metadata, pending changes and ordered decisions. Merge independent metadata edits. Protect incompatible same-ID bytes and concurrent unresolved decisions. Never transfer a one-sided tombstone as ordinary content. Repair missing local or remote bytes only from verified originals.
+
+P15 verifies remote bytes, conditionally publishes active metadata with a durable reservation for the operation, owner and lifecycle revision, then conditionally publishes the dependent cruise link. Confirm that resource before completing the reservation. A concurrent delete must observe reservations and re-evaluate all references. For unlink, confirm all affected cruise changes before destructive propagation. Resolve interrupted reservations against actual resource and operation state. Never release by timeout alone or while a delayed writer may still publish. Prove fencing or keep the decision blocked. Replan after each confirmation and continue independent work. Measure contention on shared metadata.
+
+### Transport and discovery
+
+P12–P14 use the [approved layout](target-architecture.md#7-remote-persistence-and-compression). Share typed transport, backup and cancellation operations while retaining document IO boundaries. Verify strong ETags against actual bytes. Use `If-None-Match: *` for creation and `If-Match` for replacement. Before overwrite, condition source COPY on its validator with `Overwrite: F`, or conditionally create a unique backup from exact downloaded bytes. Verify backup size and hash before mutating the source. Keep per-cruise backups under `old/cruises/<uuid>/` and metadata backups under `old/`. Preserve legacy representations. On 412 reread and reconcile. Skip unchanged writes and redundant backups. Block unsafe writes if validation, backup or server guarantees fail.
+
+Encode remote domain JSON at GZIP level 6. Keep manifest and barrier readable. Preserve unchanged legacy originals in place. For new documents measure actual savings, initially testing a 10% threshold and 16 KiB minimum trial size. Skip JPEG, PNG and ZIP by default. Measure PDFs. Record remote path and encoding separately from original size, extension and SHA-256. Stage downloads and enforce encoded, decoded, time and memory limits before publication. Trial decoded ceilings of 32 MiB per cruise, 64 MiB for metadata and 512 MiB per document require compatibility and device review. Reject unsafe paths, unknown encodings, truncation, excessive output and mismatches without replacing good bytes.
+
+Keep `index.json` protocol-only. Bind operations to validated migration status, epoch and versions. Discover `cruises/<uuid>.json.gz` via `PROPFIND` with `Depth: 1`. Inspect per-entry status, pagination, duplicate paths, filename identity and validators. Recheck missing known resources individually. Incomplete discovery blocks completeness-dependent decisions. Distinguish confirmed absence from authentication, transport and parse failures. A missing manifest after migration requires recovery. Reject incompatible mutations including retries and independent document operations. Local editing remains available with a localized update notice.
+
+### Remote migration and cutover
+
+P16 is an isolated rehearsal only. [Historical source evidence](target-architecture.md#9-legacy-remote-migration-and-old-client-barrier) shows `d80239d` accepted a higher-schema cruise list and could reach document cleanup. `dedeb8c` added schema rejection. Actual distribution remains unknown. Neither beta status nor a raised schema proves writer exclusion.
+
+1. Inspect manifest, migration history and known resources. Bootstrap only on confirmed first use. Claim migration conditionally with a unique ID and epoch. Competing clients wait or resume a proven recoverable operation. Never take over by elapsed time alone.
+2. Enforce server-side exclusion across incompatible clients, retired credentials and in-flight writes, including file deletion. Verify effective fencing before trusting a frozen source snapshot. Keep protection after activation. Recheck all source validators after acquiring protection.
+3. Validate legacy cruises, document metadata, lifecycle decisions, owner graph and file inventory. Preserve verified exact backups before replacement or retirement. Stage per-cruise envelopes and `documents/metadata/documents.json.gz` conditionally. Map unchanged files in place. Compare prior staging and preserve newer resources on resume.
+4. Verify completeness, hashes, identities, pending changes, references and source stability. On unexpected changes stop or reconcile under protection. Install the raised-schema `cruises.json` barrier conditionally. Retire legacy document writes. Keep ordinary writers blocked throughout staging.
+5. Publish `complete` last via manifest compare-and-swap. Only then allow compatible writers on the new resources. Reconcile upgrading devices' local edits and legacy baselines against those resources, including old offline devices. Reject stale in-flight work and later legacy writes. Never fall back to retired files.
+
+Persist migration progress and expected validators between steps. Rehearse termination before and after each request. Before staging, abort without changing source data. During staging or after the barrier, keep the fence and resume verified steps. After activation preserve new writes through forward recovery. Any production intervention requires separate authorization.
+
+## Activation and retirement
+
+Intermediate changes must be coherent and reviewable. Keep focused automation and static checks feasible wherever technically appropriate. Comprehensive manual application and device testing follows the full migration. Do not build throwaway UI, persistence or compatibility adapters just to keep every intermediate build usable. A combined adjacent integration unit requires explicit authorization before code changes. Keep each phase ID, prerequisites, P1 gates and acceptance evidence.
+
+| Boundary | Required transition and rollback limit |
+| --- | --- |
+| P01–P02 | Contain unsafe cleanup first. Later rollback must preserve this protection. |
+| P03–P09 | Develop against isolated fixtures and injected transports. Keep replacement writers inactive against real data. Do not dual-write or start a second scheduler. A partial application path may remain disconnected. |
+| P09–P10 | Activate local migration, both authorities, targeted commands, lifecycle, durable pending state and consumer wiring together only after contract and platform validation. Disconnect legacy writers and timers before switching. Remove reload workarounds after reactive and reconciliation evidence. After a new confirmed commit, recover forward without preferences fallback. |
+| P11–P16 | Keep production endpoints and credentials unreachable from unfinished sync, including startup, resume, manual, retry and standalone paths. Use isolated synthetic systems only. P10 local integration never enables remote deployment. |
+| Retirement in P17 | Remove obsolete public upserts, public full replacement, static scheduling and legacy remote writers after checking all callers and recovery. Review the unused [CruiseRepository](../../lib/data/cruise_repository.dart) separately within authorized scope. Keep migration readers and protected legacy evidence. |
+| Release review in P18 | Require the full [acceptance matrix](target-architecture.md#12-acceptance-and-regression-requirements), the [release blockers](target-architecture.md#131-dependencies-and-release-blockers) and independent review. This gate establishes eligibility for release review only. |
+
+## Engineering reviews
+
+| Priority and deadline | Outstanding technical work and owner |
+| --- | --- |
+| Blocking before local activation | Architect and platform maintainers verify pointer and directory durability, generation retention, disk exhaustion, protected storage, partial OS restore and recovery on Android, iOS and iPadOS. Review legacy decoding, ambiguous baselines and noncanonical IDs without silently rekeying. |
+| Blocking before remote integration | Architect reviews exact schemas, operations, timestamp ties, causal ordering, reservation contention and recovery, remote identity changes and discovery completeness. Verify transport capabilities and limits against representative synthetic workloads. |
+| Blocking before deployment | Operator and release owner document supported clients and server capabilities, demonstrate effective exclusion of incompatible and delayed writers and submit the operational migration, stop conditions and recovery procedure for separate approval. |
+| Before release | Maintainers validate retry budgets, transfer limits, localized conflicts, offline status and resource use. Review any uncovered impact on native intake separately. |
+
+For P18 run the [human validation procedure](validation.md#external-human-maintainer-procedure) and controlled upgrade, restart and interruption tests. Use independent installations A and B editing concurrently, plus C returning after an extended offline interval with stale baselines and unsynced work. Delay uploads, drop acknowledgments, relink during deletion, restart each device and repeat unchanged cycles. Compare full records, tombstones, original hashes, baselines, pending work, transfer counts and visible projections. Require convergence without redundant transfers or silent resurrection. Prove cleanup remains disabled even after retention expires. Any unverified mandatory gate blocks release.
+
+Production migration and any later restoration are separate decisions. Keep originals and backups untouched. Real data restoration remains outside this plan.

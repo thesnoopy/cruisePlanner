@@ -34,9 +34,9 @@ Corresponding widgets under `lib/widgets/documents/` load linked/available recor
 
 ## Existing implementation: unlink and deletion
 
-`DocumentAttachmentService` reloads cruise persistence before owner operations. Detach removes one ID, saves through `CruiseStore`, and delegates to [DocumentReferenceCleanupService](../../lib/services/documents/document_reference_cleanup_service.dart).
+[DocumentAttachmentService](../../lib/services/documents/document_attachment_service.dart#L63) reloads cruise persistence before owner operations. Only direct cruise detach checks for a final reference after unlinking through [DocumentReferenceCleanupService](../../lib/services/documents/document_reference_cleanup_service.dart). Excursion, TravelItem, PortCall and SeaDay currently perform that check after attachment and return after saving a detach without the check.
 
-`countDocumentReferences()` examines owner IDs across cruises, excursions, travel, port calls, and sea days. `softDeleteDocumentsIfUnreferenced()` marks a document deleted only when that reference check finds none. Store entity-delete methods collect affected document IDs and invoke this service. The exact counting includes the stored aggregate; do not assume an independently validated active-only reference model.
+`countDocumentReferences()` examines owner IDs across cruises, excursions, travel, port calls, and sea days. `softDeleteDocumentsIfUnreferenced()` marks a document deleted only when that reference check finds none. Store entity-delete methods collect affected document IDs and invoke this service. Counting includes retained child links under deleted cruises. This can prevent a final active unlink from producing a soft delete (TB-017).
 
 `DocumentStore.deleteDocumentSoft()` sets `deleted` and updates the metadata timestamp. It does not immediately remove the file. `restoreDocument()` and `removeDocumentMetadata()` are separate operations. File content is treated as an imported immutable artifact; existing metadata/lifecycle operations still mutate records.
 
@@ -64,7 +64,15 @@ The executor rereads remote metadata for relevant writes, but `DocumentRemoteSto
 
 ## Mandatory architectural invariants
 
-Keep `DocumentStore` and `DocumentFileStore` local-only, with remote IO isolated in remote/sync services. Preserve compatible metadata, relative paths, content deduplication, all five owner types, and the single import/link pipeline. Do not introduce a second metadata authority. Preserve reference-aware last-unlink soft deletion; hard deletion must build on existing lifecycle rules. Do not silently substitute cruise conflict rules for document rules.
+Keep `DocumentStore` and `DocumentFileStore` local-only, with remote IO isolated in remote/sync services. Preserve compatible metadata, relative paths, content deduplication, all five owner types, and the single import/link pipeline. Do not introduce a second metadata authority. Preserve reference-aware last-unlink soft deletion. Do not silently substitute cruise conflict rules for document rules.
+
+## Approved transition
+
+The phase numbers 3–6 above name existing executor stages. The [implementation plan](implementation-plan.md#phase-tracking) uses separate P00–P18 identifiers. P01 targets TB-004 first. P02 must protect both the full executor and standalone cleanup. Both phases are pending.
+
+P07 coordinates all five owners, verified originals, import, metadata, durable assignment and final active unlink under the [lifecycle contract](implementation-plan.md#document-lifecycle-and-assignment). Preserve ordered decisions and permanent tombstones. Keep originals for at least 365 days from confirmed deletion. Unknown dates prohibit removal. Irreversible cleanup stays disabled for the initial release. Obsolete local state generation reclamation has no authority over document content.
+
+P11–P16 introduce [reconciliation and publication ordering](implementation-plan.md#merge-and-publication), conditional reservations, verified backups and protected metadata cutover. Validate concurrency and replay before activation. Preserve the existing native intake and URL flows. The [product backlog](../product-backlog.md) defers trash UI and display filenames.
 
 ## Known deviations
 

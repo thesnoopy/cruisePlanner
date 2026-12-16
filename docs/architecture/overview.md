@@ -6,6 +6,8 @@ This describes the implementation inspected statically during the repository aud
 
 [AGENTS.md](../../AGENTS.md) defines mandatory agent rules. The sections below distinguish existing implementation, architectural invariants, known deviations, unverified risks, and recommendations. See the [technical backlog](../technical-backlog.md) for tracked follow-up work; none is authorized by this document.
 
+[Target Architecture 2.0](target-architecture.md) records approved future behavior. The [implementation plan](implementation-plan.md#phase-tracking) tracks P00–P18. The source map below describes the current application until the corresponding changes have been implemented and validated.
+
 ## Existing implementation: entry and navigation
 
 [lib/main.dart](../../lib/main.dart): `main()` initializes bindings and `ShareIntakeService`, then starts `CruiseApp`. Its `MaterialApp` uses Material 3, light/dark system themes, localization delegates, device-locale selection, and `HomeScreen`.
@@ -78,7 +80,11 @@ Generator execution is an external human maintainer responsibility, never a codi
 
 ## Mandatory architectural invariants
 
-Keep business logic out of widgets, resolve entities through stores using IDs, encapsulate IO in services, and keep models coherent. Preserve the existing state/reload paths unless a separately authorized change addresses them. Reuse shared services and the document pipeline; keep serialization and equality compatible. New Flutter strings must use `AppLocalizations` and all relevant ARBs. [AGENTS.md](../../AGENTS.md) remains authoritative for operational restrictions.
+Keep business logic out of widgets, resolve entities through stores using IDs, encapsulate IO in services, and keep models coherent. Preserve legacy load and reconciliation safeguards until their authorized replacements are validated. Reuse shared services and the document pipeline; keep serialization and equality compatible. New Flutter strings must use `AppLocalizations` and all relevant ARBs. [AGENTS.md](../../AGENTS.md) remains authoritative for operational restrictions.
+
+### Approved transition
+
+P06 introduces targeted commands. P09 moves ownership to one application composition root and injects both stores and one coordinator into production consumers. P10 couples local activation with validated publication, draft protection and removal of obsolete reloads. See [composition and editing](implementation-plan.md#composition-and-editing) and [activation boundaries](implementation-plan.md#activation-and-retirement). No parallel writer is permitted. Preserve production import, attachment and share flows. The experimental `feature/document-assistant` branch has no compatibility or release role.
 
 ## Known deviations
 
@@ -88,4 +94,4 @@ Static ARB comparison found 217 German and 218 English text keys; `cruisePlanner
 
 ## Unverified risks and future recommendations
 
-Cross-instance stale state and concurrent persistence effects require controlled investigation (TB-005). `Cruise.deckname` is serialized but absent from equality properties (TB-007); its runtime consequences are not established here. Document the present boundaries before proposing state-management changes. Prefer focused regressions and explicitly scoped follow-ups; this documentation does not authorize a global-store refactor or legacy cleanup.
+Cross-instance stale state and concurrent persistence effects require controlled investigation (TB-005). `Cruise.deckname` is serialized but absent from equality properties (TB-007); its runtime consequences are not established here. Use focused regressions before authorized corrections. The approved target grants no independent authority for a refactor or legacy cleanup.
