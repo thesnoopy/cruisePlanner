@@ -173,6 +173,38 @@ class DocumentRecord {
     };
   }
 
+  /// Validate the complete collection before exposing a mutable save base.
+  static Map<String, DocumentRecord> decodeCollection(
+    List<dynamic> rows, {
+    void Function(Map<String, dynamic>, DocumentRecord)? validateRecord,
+  }) {
+    final result = <String, DocumentRecord>{};
+    for (final row in rows) {
+      if (row is! Map<String, dynamic>) {
+        throw const FormatException('Invalid document record.');
+      }
+      // Only an omitted flag may use the legacy default.
+      if (row.containsKey('deleted') && _readBool(row['deleted']) == null) {
+        throw const FormatException('Invalid document deletion flag.');
+      }
+      // Validate before the legacy numeric conversion can discard a fraction.
+      final size = row['byteSize'];
+      if (size is double && (!size.isFinite || size.toInt() != size)) {
+        throw const FormatException('Invalid document byte size.');
+      }
+      final record = fromJson(row);
+      if (record == null) {
+        throw const FormatException('Invalid document record.');
+      }
+      if (result.containsKey(record.id)) {
+        throw const FormatException('Duplicate document ID.');
+      }
+      validateRecord?.call(row, record);
+      result[record.id] = record;
+    }
+    return result;
+  }
+
   static DocumentRecord? fromJson(Map<String, dynamic>? json) {
     if (json == null) {
       return null;

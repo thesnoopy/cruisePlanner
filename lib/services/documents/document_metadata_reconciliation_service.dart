@@ -20,7 +20,7 @@ class DocumentMetadataReconciliationService {
     final remoteDocuments = await _remoteStore.readDocuments();
 
     final localById = _indexById(localDocuments);
-    final remoteById = _indexById(remoteDocuments);
+    final remoteById = _indexById(remoteDocuments ?? const <DocumentRecord>[]);
     final documentIds = <String>{
       ...localById.keys,
       ...remoteById.keys,
@@ -57,6 +57,7 @@ class DocumentMetadataReconciliationService {
     }
 
     return DocumentMetadataReconciliationResult(
+      remoteMetadataPresent: remoteDocuments != null,
       localOnly: List<DocumentRecord>.unmodifiable(localOnly),
       remoteOnly: List<DocumentRecord>.unmodifiable(remoteOnly),
       both: List<DocumentMetadataReconciliationMatch>.unmodifiable(both),

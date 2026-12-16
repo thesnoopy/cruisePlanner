@@ -27,47 +27,99 @@ class DocumentRemoteStore {
     await _ensureDirectory(client, remoteFilesDirectoryPath);
   }
 
-  Future<List<DocumentRecord>> readDocuments() async {
+  /// Only a confirmed HTTP 404 returns null. An empty list is present metadata.
+  Future<List<DocumentRecord>?> readDocuments() async {
     final client = _createClient();
-
+    final List<int> bytes;
     try {
-      final bytes = await client.read(remoteMetadataFilePath);
-      if (bytes.isEmpty) {
-        return const <DocumentRecord>[];
-      }
-
-      final jsonString = utf8.decode(Uint8List.fromList(bytes));
-      final decoded = jsonDecode(jsonString);
-      final recordsJson = _extractRecordsJson(decoded);
-      if (recordsJson == null) {
-        return const <DocumentRecord>[];
-      }
-
-      final records = <DocumentRecord>[];
-      for (final item in recordsJson) {
-        if (item is! Map) {
-          continue;
-        }
-
-        final normalized = Map<String, dynamic>.from(
-          item.map((key, value) => MapEntry(key.toString(), value)),
-        );
-        final record = DocumentRecord.fromJson(normalized);
-        if (record == null) {
-          continue;
-        }
-
-        records.add(record);
-      }
-
-      records.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return List<DocumentRecord>.unmodifiable(records);
+      bytes = await client.read(remoteMetadataFilePath);
     } catch (error) {
-      if (_isMissingRemoteResourceError(error)) {
-        return const <DocumentRecord>[];
-      }
-      rethrow;
+      final status = _httpStatus(error);
+      if (status == 404) return null;
+      throw HttpException(
+        status == null
+            ? 'Cannot read remote document metadata.'
+            : 'Cannot read remote document metadata (HTTP $status).',
+      );
     }
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      // UTF-8 and JSON errors can include the original metadata.
+      throw const FormatException('Malformed remote document metadata.');
+    }
+    // Both the original bare list and the current envelope are supported.
+    final rows = decoded is Map<String, dynamic> ? decoded['records'] : decoded;
+    if (rows is! List) {
+      throw const FormatException('Missing or invalid remote document list.');
+    }
+    final byId = DocumentRecord.decodeCollection(
+      rows,
+      validateRecord: _validateRemoteRecord,
+    );
+    final records = byId.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return List<DocumentRecord>.unmodifiable(records);
+  }
+
+  void _validateRemoteRecord(Map<String, dynamic> row, DocumentRecord record) {
+    // Reject lossy model fallbacks while allowing records predating URL import.
+    if (row['kind'] != record.kind.jsonValue ||
+        (row.containsKey('origin') &&
+            row['origin'] != record.origin.jsonValue) ||
+        row['snapshotStatus'] != record.snapshotStatus?.jsonValue ||
+        (row['capturedAtUtc'] != null && record.capturedAtUtc == null)) {
+      throw const FormatException('Invalid remote document properties.');
+    }
+    for (final key in const ['sourceUrl', 'sourceDescription', 'sourceHost']) {
+      if (row[key] != null && row[key] is! String) {
+        throw const FormatException('Invalid remote document source.');
+      }
+    }
+    for (final key in const ['createdAt', 'updatedAt', 'capturedAtUtc']) {
+      final value = row[key];
+      if (value is String && !_validTimestampParts(value)) {
+        throw const FormatException('Invalid remote document timestamp.');
+      }
+    }
+    try {
+      _validateDocumentId(record.id);
+    } on ArgumentError {
+      throw const FormatException('Invalid remote document ID.');
+    }
+    final segments = record.localRelativePath.split('/');
+    if (record.id.contains('\x00') ||
+        record.fileExtension.contains('\x00') ||
+        _normalizeFileExtension(record.fileExtension).isEmpty ||
+        record.localRelativePath.contains('\x00') ||
+        segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
+      throw const FormatException('Invalid remote document path.');
+    }
+  }
+
+  // DateTime.tryParse accepts overflow (e.g. February 31). Check the original
+  // components before time zone conversion, including compact ISO dates.
+  static final _timestampParts = RegExp(
+    r'^([+-]?\d{4,6})-?(\d\d)-?(\d\d)'
+    r'(?:[ T](\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,]\d+)?)?)?'
+    r'(?: ?(?:[zZ]|[+-](\d\d)(?::?(\d\d))?))?)?$',
+  );
+
+  bool _validTimestampParts(String value) {
+    final parts = _timestampParts.firstMatch(value);
+    if (parts == null) return false;
+    int part(int index) => int.parse(parts[index] ?? '0');
+    final date = DateTime.utc(part(1), part(2), part(3));
+    return date.year == part(1) &&
+        date.month == part(2) &&
+        date.day == part(3) &&
+        part(4) < 24 &&
+        part(5) < 60 &&
+        part(6) < 60 &&
+        part(7) < 24 &&
+        part(8) < 60;
   }
 
   Future<void> writeDocuments(List<DocumentRecord> documents) async {
@@ -252,11 +304,15 @@ class DocumentRemoteStore {
     }
   }
 
-  bool _isMissingRemoteResourceError(Object error) {
-    final message = error.toString().toLowerCase();
-    return message.contains('404') ||
-        message.contains('not found') ||
-        message.contains('does not exist');
+  bool _isMissingRemoteResourceError(Object error) => _httpStatus(error) == 404;
+
+  int? _httpStatus(Object error) {
+    // webdav_client exposes the response via Dio, without a public error type.
+    try {
+      return (error as dynamic).response?.statusCode as int?;
+    } catch (_) {
+      return null;
+    }
   }
 
   bool _isSafeToIgnoreNonEmptyDirectoryError(Object error) {
@@ -267,24 +323,6 @@ class DocumentRemoteStore {
   }
 
   String get _remoteBaseDirectoryPath => _normalizePath(_settings.remotePath);
-
-  List? _extractRecordsJson(Object? decoded) {
-    if (decoded is List) {
-      return decoded;
-    }
-
-    if (decoded is Map) {
-      final normalized = Map<String, dynamic>.from(
-        decoded.map((key, value) => MapEntry(key.toString(), value)),
-      );
-      final records = normalized['records'];
-      if (records is List) {
-        return records;
-      }
-    }
-
-    return null;
-  }
 
   String _validateDocumentId(String documentId) {
     final normalized = documentId.trim();

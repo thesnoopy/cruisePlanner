@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-This description combines static source inspection with maintainer-reported results for [TB-003 local metadata](implementation-plan.md#tb-003-local-validation) using mocked SharedPreferences and [TB-004 cleanup](implementation-plan.md#tb-004-validation) using isolated local files and a fake remote. Device and live-server behavior remain unverified. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions. The [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
+This description combines static source inspection with maintainer-reported results for [TB-003 local metadata](implementation-plan.md#tb-003-local-validation) using mocked SharedPreferences, [TB-003 remote metadata](implementation-plan.md#tb-003-remote-validation) using a loopback WebDAV server and [TB-004 cleanup](implementation-plan.md#tb-004-validation) using isolated local files and a fake remote. Device and live-server behavior remain unverified. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions. The [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
 
 ## Existing implementation: responsibilities and storage
 
@@ -24,7 +24,21 @@ P03.1 is complete. [DocumentStore._loadRecordMap](../../lib/store/document_store
 
 [Single and batch saves, soft deletion, restoration and metadata removal](../../lib/store/document_store.dart#L56) all load the complete collection before changing it. Validation failure raises a sanitized `FormatException` before any write, preserving the original preference exactly. The [regression tests](../../test/tb003_document_corruption_test.dart) cover both save methods, initial and empty stores, updates with a retained tombstone, records predating URL imports and supported string values.
 
-Static comparison with the original decoder at `7d3b769` confirmed that [`_isReadableFlag`](../../lib/store/document_store.dart#L168) accepts every representation recognized by [`DocumentRecord._readBool`](../../lib/models/documents/document_record.dart#L281). Both accept booleans and the strings `true` and `false` in any letter case, without trimming. An omitted `deleted` field retains the [default of false](../../lib/models/documents/document_record.dart#L218). Explicit `null`, numbers and unrecognized strings previously triggered that fallback. The local reader now rejects them.
+Since P03.4 both stores use [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L177). It validates all rows, checks numeric sizes before integer conversion and rejects duplicate IDs after normalization. [Deletion flags](../../lib/models/documents/document_record.dart#L313) retain the original decoder's representations from `7d3b769`. Booleans and case-insensitive strings `true` and `false` are accepted without trimming. Only omission permits the [legacy default](../../lib/models/documents/document_record.dart#L250) of false. Explicit null, numbers and unreadable strings invalidate the whole collection. Integer strings and losslessly convertible integral numbers remain supported.
+
+## Remote metadata validation
+
+[DocumentRemoteStore.readDocuments](../../lib/services/documents/document_remote_store.dart#L31) accepts a bare JSON list or an object containing a `records` list. The legacy remote format has no mandatory schema version. The local preference still requires the object form.
+
+| Metadata GET outcome | Result used for analysis |
+| --- | --- |
+| Valid collection, including an explicit empty list | An immutable list of decoded records. The resource is present. |
+| Confirmed HTTP 404 | `null` indicates absence. Initial synchronization can create metadata if the required reread still confirms absence. |
+| Unreadable or invalid response | Initial analysis fails. The reader rejects the entire collection without forwarding a subset of valid rows. |
+
+The [HTTP classifier](../../lib/services/documents/document_remote_store.dart#L309) reads the exception's structured `response.statusCode`. A timeout, interrupted transfer, authentication failure, server error or unavailable status fails the read. Text such as “404” in a transport error or a JSON excerpt cannot establish absence. UTF-8 and JSON parsing happen outside the transport error handler. Empty or whitespace-only bodies, malformed JSON and invalid containers fail without exposing input in decoder errors.
+
+The shared decoder rejects invalid required values and malformed individual rows. [Additional remote checks](../../lib/services/documents/document_remote_store.dart#L67) reject unsupported kind, origin and snapshot values, invalid source field types, invalid timestamp components and unsafe ID, extension or path components. Records predating URL import remain readable. [Reconciliation](../../lib/services/documents/document_metadata_reconciliation_service.dart#L20) indexes the validated rows and carries [remoteMetadataPresent](../../lib/models/documents/document_metadata_reconciliation_result.dart#L23) into the analysis even when the index is empty.
 
 ## Existing implementation: all five owner types
 
@@ -50,7 +64,7 @@ Corresponding widgets under `lib/widgets/documents/` load linked/available recor
 
 ## Existing implementation: document sync phases
 
-[DocumentSyncOrchestrationService.analyze()](../../lib/services/documents/document_sync_orchestration_service.dart) combines metadata reconciliation and separate planning services. [DocumentSyncExecutionService.executeFullSync()](../../lib/services/documents/document_sync_execution_service.dart) runs the resulting phases:
+[DocumentSyncOrchestrationService.analyze()](../../lib/services/documents/document_sync_orchestration_service.dart) combines metadata reconciliation and separate planning services. [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L59) starts with one analysis. Standalone phases [3](../../lib/services/documents/document_sync_execution_service.dart#L108), [4](../../lib/services/documents/document_sync_execution_service.dart#L128) and [6](../../lib/services/documents/document_sync_execution_service.dart#L148) each run a fresh analysis. Invalid input produces an analysis failure even when no work would otherwise be scheduled.
 
 | Phase | Current behavior |
 | --- | --- |
@@ -60,13 +74,22 @@ Corresponding widgets under `lib/widgets/documents/` load linked/available recor
 | 5: soft-delete propagation | `DocumentDeletePropagationPlanningService` plans propagation when matching records differ in their `deleted` flags. A deleted side drives propagation; there is no corresponding cruise timestamp conflict comparison here. |
 | 6: cleanup | Irreversible cleanup is disabled. The [planner](../../lib/services/documents/document_cleanup_planning_service.dart#L7) always returns an empty list of hard deletes, even when both records carry deletion flags. |
 
-Full sync uses one initial analysis. [Phase 5](../../lib/services/documents/document_sync_execution_service.dart#L234) still propagates soft deletes. Matching deletion flags do not trigger removal on this or subsequent runs.
+### Execution after a metadata reread
 
-[Full sync](../../lib/services/documents/document_sync_execution_service.dart#L57) and [standalone cleanup](../../lib/services/documents/document_sync_execution_service.dart#L137) share the same [phase 6 implementation](../../lib/services/documents/document_sync_execution_service.dart#L276). It skips every candidate, including those in stale or externally supplied plans. After analysis, phase 6 performs no file or metadata IO. It preserves local and remote originals, records, deletion flags and existing history.
+The executor [rereads metadata](../../lib/services/documents/document_sync_execution_service.dart#L547) before uploading files in phase 3 and before propagating remote soft deletes in phase 5 when those actions are pending. It invalidates the plan on a failed read, a change in resource presence, a missing or changed analyzed record, or a planned upload ID already present remotely. A 404 after a previously valid empty collection therefore blocks creation. The executor retains unrelated additions and checks that uploads confirmed earlier in this run remain present and unchanged before the later write.
+
+- A [plan-invalidating failure](../../lib/models/documents/document_sync_execution_result.dart#L53) during upload preparation blocks uploads and [dependent downloads](../../lib/services/documents/document_sync_execution_service.dart#L184). Full sync skips phases 4–6, including local deletion based on the stale plan.
+- [Phase 5](../../lib/services/documents/document_sync_execution_service.dart#L247) applies planned local soft deletes before the remote reread. If that read fails, remote propagation and phase 6 are blocked. [Results](../../lib/models/documents/document_full_sync_execution_result.dart) preserve earlier completed actions, including downloads and local soft deletes, alongside the failure. Skipped phases have no execution entry. Blocked actions receive no success confirmation.
+
+### Physical deletion containment
+
+[Full sync](../../lib/services/documents/document_sync_execution_service.dart#L59) and [standalone cleanup](../../lib/services/documents/document_sync_execution_service.dart#L148) share the same [phase 6 implementation](../../lib/services/documents/document_sync_execution_service.dart#L291). It skips every candidate, including those in stale or externally supplied plans. After analysis, phase 6 performs no file or metadata IO. It preserves local and remote originals, records, deletion flags and existing history.
 
 Phase 6 reports `totalItems: 0` and returns the original analysis with an empty `completedHardDeleteDocumentIds` list. If a plan contains candidates, the executor logs the deferred count without document identifiers. Deferral creates no failure or persistent retry request.
 
-For uploads and remote soft-delete propagation, the executor rereads remote metadata. `DocumentRemoteStore.writeDocuments()` still uses `client.write()` without conditional ETag protection. Concurrent writers can change the collection between the read and write (TB-002).
+### Remaining write risks
+
+An initial valid list alone cannot reveal an omitted record without earlier evidence. [DocumentRemoteStore.writeDocuments](../../lib/services/documents/document_remote_store.dart#L125) replaces the collection without a conditional ETag or backup. A concurrent change after the last validated GET can still be overwritten (TB-002). Read validation provides no atomic remote transaction. [TB-018](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery) tracks uncertainty after a lost PUT response separately.
 
 ## Existing implementation: URL documents
 
@@ -88,7 +111,7 @@ P11–P16 introduce [reconciliation and publication ordering](implementation-pla
 
 ## Known deviations
 
-[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. [Remote reads](../../lib/services/documents/document_remote_store.dart#L30) can still return an empty collection for unsupported input or skip individual records. Remote validation, [replacement JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
+[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. P03.1 and P03.4 protect local and remote metadata reads. [Recoverable JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
 
 ## Unverified risks and future recommendations
 

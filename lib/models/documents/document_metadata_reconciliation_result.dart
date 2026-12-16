@@ -14,11 +14,13 @@ class DocumentMetadataReconciliationMatch {
 
 class DocumentMetadataReconciliationResult {
   const DocumentMetadataReconciliationResult({
+    required this.remoteMetadataPresent,
     required this.localOnly,
     required this.remoteOnly,
     required this.both,
   });
 
+  final bool remoteMetadataPresent;
   final List<DocumentRecord> localOnly;
   final List<DocumentRecord> remoteOnly;
   final List<DocumentMetadataReconciliationMatch> both;

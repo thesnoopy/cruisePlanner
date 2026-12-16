@@ -1,6 +1,8 @@
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals;
+
 import '../../models/documents/document_full_sync_execution_result.dart';
 import '../../models/documents/document_record.dart';
 import '../../models/documents/document_sync_analysis_result.dart';
@@ -59,22 +61,31 @@ class DocumentSyncExecutionService {
       _emitProgress(AppSyncProgress.documentMetadataAnalysis());
       final analysis = await _orchestrationService.analyze();
       final phase3Result = await _executeAnalyzedPhase3Actions(analysis);
-      final phase4Result = await _executeAnalyzedPhase4LocalFileRecoveries(
-        analysis,
-      );
-      final phase5Result = await _executeAnalyzedPhase5SoftDeletePropagations(
-        analysis,
-      );
-      final phase6Result = await _executeAnalyzedPhase6Cleanup(analysis);
+      DocumentSyncExecutionResult? phase4Result;
+      DocumentSyncExecutionResult? phase5Result;
+      DocumentSyncExecutionResult? phase6Result;
+      if (!phase3Result.planInvalidated) {
+        phase4Result = await _executeAnalyzedPhase4LocalFileRecoveries(analysis);
+        phase5Result = await _executeAnalyzedPhase5SoftDeletePropagations(
+          analysis,
+          phase3Result.completedUploadDocumentIds.toSet(),
+        );
+        if (!phase5Result.planInvalidated) {
+          phase6Result = await _executeAnalyzedPhase6Cleanup(analysis);
+        }
+      }
 
       return DocumentFullSyncExecutionResult(
         analysis: analysis,
         analysisErrorMessage: null,
-        executedPhases: List<DocumentSyncExecutionPhase>.unmodifiable(const [
+        executedPhases: List<DocumentSyncExecutionPhase>.unmodifiable([
           DocumentSyncExecutionPhase.phase3UploadDownload,
-          DocumentSyncExecutionPhase.phase4LocalFileRecovery,
-          DocumentSyncExecutionPhase.phase5SoftDeletePropagation,
-          DocumentSyncExecutionPhase.phase6CleanupHardDelete,
+          if (phase4Result != null)
+            DocumentSyncExecutionPhase.phase4LocalFileRecovery,
+          if (phase5Result != null)
+            DocumentSyncExecutionPhase.phase5SoftDeletePropagation,
+          if (phase6Result != null)
+            DocumentSyncExecutionPhase.phase6CleanupHardDelete,
         ]),
         phase3Result: phase3Result,
         phase4Result: phase4Result,
@@ -170,16 +181,18 @@ class DocumentSyncExecutionService {
       completedUploadDocumentIds: completedUploadDocumentIds,
       failures: failures,
     );
-    _emitProgress(
-      AppSyncProgress.documentDownloads(
-        totalItems: analysis.syncPlan.downloads.length,
-      ),
-    );
-    await _executeDownloads(
-      analysis: analysis,
-      completedDownloadDocumentIds: completedDownloadDocumentIds,
-      failures: failures,
-    );
+    if (!failures.any((failure) => failure.invalidatesPlan)) {
+      _emitProgress(
+        AppSyncProgress.documentDownloads(
+          totalItems: analysis.syncPlan.downloads.length,
+        ),
+      );
+      await _executeDownloads(
+        analysis: analysis,
+        completedDownloadDocumentIds: completedDownloadDocumentIds,
+        failures: failures,
+      );
+    }
 
     return DocumentSyncExecutionResult(
       analysis: analysis,
@@ -233,6 +246,7 @@ class DocumentSyncExecutionService {
   Future<DocumentSyncExecutionResult>
   _executeAnalyzedPhase5SoftDeletePropagations(
     DocumentSyncAnalysisResult analysis,
+    Set<String> completedUploads,
   ) async {
     _emitProgress(
       AppSyncProgress.deletionPropagation(
@@ -252,6 +266,7 @@ class DocumentSyncExecutionService {
     );
     await _executeRemoteSoftDeletePropagations(
       analysis: analysis,
+      completedUploads: completedUploads,
       completedRemoteSoftDeleteDocumentIds: completedRemoteSoftDeleteDocumentIds,
       failures: failures,
     );
@@ -310,6 +325,8 @@ class DocumentSyncExecutionService {
 
     final remoteMetadataById = await _loadRemoteMetadataById(
       analysis: analysis,
+      action: DocumentSyncExecutionAction.upload,
+      documentIds: analysis.syncPlan.uploads.map((upload) => upload.documentId),
       failures: failures,
     );
     if (remoteMetadataById == null) {
@@ -480,6 +497,7 @@ class DocumentSyncExecutionService {
 
   Future<void> _executeRemoteSoftDeletePropagations({
     required DocumentSyncAnalysisResult analysis,
+    required Set<String> completedUploads,
     required List<String> completedRemoteSoftDeleteDocumentIds,
     required List<DocumentSyncExecutionFailure> failures,
   }) async {
@@ -487,8 +505,15 @@ class DocumentSyncExecutionService {
       return;
     }
 
-    final remoteMetadataById = await _loadRemoteMetadataByIdForDeletePropagation(
+    final remoteMetadataById = await _loadRemoteMetadataById(
       analysis: analysis,
+      action: DocumentSyncExecutionAction.remoteSoftDeletePropagation,
+      committedUploads: analysis.metadataReconciliation.localOnly.where(
+        (record) => completedUploads.contains(record.id),
+      ),
+      documentIds: analysis.deletePropagationPlan.plannedRemoteSoftDeletes.map(
+        (softDelete) => softDelete.documentId,
+      ),
       failures: failures,
     );
     if (remoteMetadataById == null) {
@@ -521,42 +546,43 @@ class DocumentSyncExecutionService {
 
   Future<Map<String, DocumentRecord>?> _loadRemoteMetadataById({
     required DocumentSyncAnalysisResult analysis,
+    required DocumentSyncExecutionAction action,
+    required Iterable<String> documentIds,
+    Iterable<DocumentRecord> committedUploads = const [],
     required List<DocumentSyncExecutionFailure> failures,
   }) async {
     try {
       final remoteDocuments = await _remoteStore.readDocuments();
-      return {
-        for (final document in remoteDocuments) document.id: document,
-      };
-    } catch (error) {
-      _addCommitFailures(
-        documentIds: analysis.syncPlan.uploads.map((upload) => upload.documentId),
-        action: DocumentSyncExecutionAction.upload,
-        errorMessage: error.toString(),
-        failures: failures,
-      );
-      return null;
-    }
-  }
+      final previous = analysis.metadataReconciliation;
+      if ((remoteDocuments != null) != previous.remoteMetadataPresent) {
+        throw StateError('Remote document metadata presence changed.');
+      }
+      if (remoteDocuments == null) return <String, DocumentRecord>{};
 
-  Future<Map<String, DocumentRecord>?>
-  _loadRemoteMetadataByIdForDeletePropagation({
-    required DocumentSyncAnalysisResult analysis,
-    required List<DocumentSyncExecutionFailure> failures,
-  }) async {
-    try {
-      final remoteDocuments = await _remoteStore.readDocuments();
-      return {
+      final current = {
         for (final document in remoteDocuments) document.id: document,
       };
+      // Retain unrelated additions, but protect analyzed records and any
+      // metadata we already committed in phase 3 of this same run.
+      final known = previous.remoteOnly
+          .followedBy(previous.both.map((match) => match.remoteRecord))
+          .followedBy(committedUploads);
+      final changed = known.any(
+        (record) => !mapEquals(record.toJson(), current[record.id]?.toJson()),
+      );
+      if (changed ||
+          (action == DocumentSyncExecutionAction.upload &&
+              documentIds.any(current.containsKey))) {
+        throw StateError('Remote document metadata changed since analysis.');
+      }
+      return current;
     } catch (error) {
       _addCommitFailures(
-        documentIds: analysis.deletePropagationPlan.plannedRemoteSoftDeletes.map(
-          (softDelete) => softDelete.documentId,
-        ),
-        action: DocumentSyncExecutionAction.remoteSoftDeletePropagation,
+        documentIds: documentIds,
+        action: action,
         errorMessage: error.toString(),
         failures: failures,
+        invalidatesPlan: true,
       );
       return null;
     }
@@ -567,6 +593,7 @@ class DocumentSyncExecutionService {
     required DocumentSyncExecutionAction action,
     required String errorMessage,
     required List<DocumentSyncExecutionFailure> failures,
+    bool invalidatesPlan = false,
   }) {
     for (final documentId in documentIds) {
       failures.add(
@@ -574,6 +601,7 @@ class DocumentSyncExecutionService {
           documentId: documentId,
           action: action,
           errorMessage: errorMessage,
+          invalidatesPlan: invalidatesPlan,
         ),
       );
     }

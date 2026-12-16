@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-The following is verified by static source inspection, not by executing the application, tests, or WebDAV operations. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). User-reported multi-device data loss is recorded separately as [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss); the initiating event remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks. The descriptions below cover current code.
+Current behavior is described from source inspection. The [P03.4 validation record](implementation-plan.md#tb-003-remote-validation) identifies the external maintainer results and independent review. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). The initiating event for the reported [TB-001 multi-device data loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks.
 
 ## Existing implementation: storage authorities
 
@@ -36,11 +36,17 @@ The source stores cruise/child soft deletes with `deletedAtUtc`; visible views f
 1. `CruiseStore._performAppSync()` reloads persisted local data and captures the input.
 2. [AppSyncService](../../lib/sync/app_sync_service.dart) loads settings; missing/incomplete settings produce a skipped result. It coalesces callers through static `_inFlightSync` and preserves `localCruisesAtSyncStart` in applicable results.
 3. `CruiseSyncService.sync()` loads baseline and remote data, merges, uploads, then saves the baseline.
-4. App sync runs `DocumentSyncExecutionService` after cruise sync, using the parent of the configured cruise JSON path as document remote base.
+4. [AppSyncService](../../lib/sync/app_sync_service.dart#L164) runs document sync after cruise sync, using the parent of the configured cruise JSON path as the document remote base. A document analysis or action failure propagates through the app result alongside any completed cruise work.
 5. On a returned merged result, the store reloads local persistence, calls `CruiseSyncService.reconcileLocalChanges(syncInput, currentLocal, synced)`, rebuilds its index, persists, and publishes state/terminal progress. The reconciliation reuses the three-way merge.
 6. If reconciliation leaves local changes beyond the uploaded result, the store schedules a follow-up sync. Document failures represented by a returned document result can coexist with a successful cruise result; this is not an all-or-nothing transaction across subsystems.
 
 The one-second debounce in `_scheduleAutoSync()`, Home's launch/resume path, and manual `SyncProgressScreen` use the established app-sync path. Instance-level and app-service in-flight guards limit duplicate work; they do not make all store instances globally observable or all persistence operations transactional.
+
+### Document metadata and partial completion
+
+[Local and remote document readers](documents.md#remote-metadata-validation) validate the complete record collection with [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L177). P03.4 adds remote field checks and separates a structured HTTP 404 from an existing empty list and a failed GET. Reconciliation preserves presence alongside the records. A read failure cannot initialize a new collection.
+
+[Required rereads](documents.md#execution-after-a-metadata-reread) guard file uploads and remote soft-delete propagation. An invalidated plan blocks dependent actions. The executor retains confirmed earlier actions in the result. A failed GET and a lost acknowledgment after a PUT have different consequences. The latter can leave the server's committed state uncertain and remains open under [TB-018](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery).
 
 ## Existing implementation: conflict rules
 
@@ -80,7 +86,7 @@ Preserve compatibility, deterministic migration, reference integrity, serializat
 
 ## Known deviations
 
-Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership/schema. `Cruise.props` omits `deckname` despite serialization including it (TB-007). Document synchronization does not use this cruise three-way/ETag contract; see [documents](documents.md).
+Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership and schema. [P03.2](implementation-plan.md#tb-007-validation) restored `deckname` equality. [Document metadata writes](../../lib/services/documents/document_remote_store.dart#L125) remain unconditional and lack the cruise backup and conflict checks. A concurrent writer can still intervene after a successful reread. Recoverable cross-store persistence and migration remain pending.
 
 ## Unverified risks and future recommendations
 

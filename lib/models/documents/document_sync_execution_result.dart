@@ -14,11 +14,13 @@ class DocumentSyncExecutionFailure {
     required this.documentId,
     required this.action,
     required this.errorMessage,
+    this.invalidatesPlan = false,
   });
 
   final String documentId;
   final DocumentSyncExecutionAction action;
   final String errorMessage;
+  final bool invalidatesPlan;
 }
 
 class DocumentSyncExecutionResult {
@@ -47,6 +49,8 @@ class DocumentSyncExecutionResult {
   bool get hasAnalysisError => analysisErrorMessage != null;
 
   bool get hasFailures => hasAnalysisError || failures.isNotEmpty;
+
+  bool get planInvalidated => failures.any((failure) => failure.invalidatesPlan);
 
   bool get hasSuccessfulActions =>
       completedUploadDocumentIds.isNotEmpty ||

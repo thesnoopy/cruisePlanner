@@ -19,6 +19,9 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [sync_progress_screen_test.dart](../../test/sync_progress_screen_test.dart) | Progress remains active until the future completes; failure/result UI. |
 | [cruise_location_migration_test.dart](../../test/cruise_location_migration_test.dart) | Migration, deterministic identities, reopening, newer-schema rejection, references, tombstones, and location merge cases. |
 | [cruise_location_webdav_test.dart](../../test/cruise_location_webdav_test.dart) | Real transport against a loopback server: schema checks, ETags, conditional PUT, backup fallback, and concurrent remote changes. |
+| [tb003_document_corruption_test.dart](../../test/tb003_document_corruption_test.dart) | Local collection validation and exact preference preservation on rejected saves. |
+| [tb004_unsafe_cleanup_test.dart](../../test/tb004_unsafe_cleanup_test.dart) | Full sync and standalone cleanup with synthetic files, tombstones and stale plans. |
+| [p03_remote_document_corruption_test.dart](../../test/p03_remote_document_corruption_test.dart) | Remote metadata validation, resource presence, dependent actions, partial completion and original preservation through full sync and standalone phases. |
 | [cruise_location_selector_test.dart](../../test/cruise_location_selector_test.dart) | Selection/creation/cancellation in the shared picker. |
 | [sea_day_document_support_test.dart](../../test/sea_day_document_support_test.dart) | Sea-day serialization, linking/unlinking, deletion, and detail UI. |
 | [url_document_service_test.dart](../../test/url_document_service_test.dart) | Snapshot/link-only metadata and linking, invalid URLs, fake-controller UI, and section reloads. |
@@ -30,7 +33,26 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [p03_editor_nullable_mutation_test.dart](../../test/p03_editor_nullable_mutation_test.dart) | Actual saves through the cruise, port call, hotel and excursion editors with mocked preferences and secure storage. |
 | [widget_test.dart](../../test/widget_test.dart) | Empty placeholder; no root-app smoke coverage. |
 
-Helpers are embedded in test files: SharedPreferences mocks, fake settings, in-memory WebDAV, injected runners/controllers, and temporary PDF files. The WebDAV transport test uses `_DavServer` and `_LoopbackHttpOverrides`, and imports `legacyLocationPayload` from the migration test. This provides component integration coverage, not native device end-to-end coverage.
+Test files contain their own helpers, including fake settings, in-memory WebDAV, injected runners and controllers, and temporary PDF files. The cruise and document WebDAV suites exercise production clients against isolated loopback servers. The cruise suite uses `_DavServer`, `_LoopbackHttpOverrides` and the migration test's `legacyLocationPayload`. The document suite uses synthetic files, mocked SharedPreferences and scripted HTTP responses. These tests cover component integration. Native device and live-server behavior remain unverified.
+
+### Remote document metadata
+
+[Stage C accepted P03.4](implementation-plan.md#tb-003-remote-validation) on the working tree based on `fba8323`. The maintainer observed 42 expected failures and 20 passing controls across 62 Stage A cases. Stage B retained those cases and added 25 checks. All 87 passed, including the groups whose names describe their original RED expectations. The independent architectural review accepted the correction within P03.4.
+
+The suite compares original files, stored metadata, transfer attempts, completed IDs and skipped phases. It distinguishes an initially absent resource from an empty collection that later disappears. It also checks misleading transport descriptions, failed upload rereads before local deletion and retention of confirmed work when a later reread fails. A server committing a PUT before losing its response remains a [separate unverified risk](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery).
+
+The maintainer also reported 34 passing local corruption and cleanup tests, 79 passing focused integration tests, 91 passing nullable model and editor tests and 331 passing full-suite tests. `flutter analyze` reported “No issues found!” The focused runs overlap the full suite.
+
+Human maintainers can repeat the checks with synthetic fixtures and no production WebDAV configuration.
+
+```powershell
+flutter test test/p03_remote_document_corruption_test.dart
+flutter test test/tb003_document_corruption_test.dart test/tb004_unsafe_cleanup_test.dart
+flutter test test/app_sync_service_test.dart test/cruise_location_webdav_test.dart test/cruise_sync_refresh_test.dart test/sync_progress_screen_test.dart test/url_document_service_test.dart test/sea_day_document_support_test.dart
+flutter test test/p03_nullable_model_contract_test.dart test/p03_editor_nullable_mutation_test.dart
+flutter test
+flutter analyze
+```
 
 ### Nullable mutations and editor saves
 
@@ -121,10 +143,10 @@ These commands were not executed by the agent during Phase 1, and no generated f
 
 ## Known deviations
 
-Tests are absent from CI, native tests are placeholders, and no direct full document-sync execution/cleanup regression suite was found. Snapshot controller/import fakes do not validate native capture. The ARB key mismatch and inconsistent historical generated-file practices need a maintained policy (TB-009). SDK selection is not pinned, and Android release signing remains debug-based (TB-013/TB-014).
+Tests are absent from CI and native tests are placeholders. The [document regressions](#remote-document-metadata) leave multi-device conflicts, ambiguous writes and restart recovery open. Snapshot controller/import fakes do not validate native capture. The ARB key mismatch and inconsistent historical generated-file practices need a maintained policy (TB-009). SDK selection is not pinned, and Android release signing remains debug-based (TB-013/TB-014).
 
 ## Unverified risks and future recommendations
 
-A green build would not establish document lifecycle safety or multi-device consistency. Start with TB-004 containment, then follow the phase-specific integrity and recovery batches. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
+A green build would not establish document lifecycle safety or multi-device consistency. Preserve TB-004 containment and P03.4 read protection throughout the remaining integrity and recovery batches. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
 
 Historical `docs/*_result.md` reports and `.diff` artifacts preserve prior task states and their then-current validation status. They may retain the former instruction filename and older schema details; consult current architecture/source for the present implementation. They are intentionally unchanged.

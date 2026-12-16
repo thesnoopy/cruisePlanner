@@ -135,39 +135,7 @@ class DocumentStore {
       throw const FormatException('Missing or invalid local document list.');
     }
 
-    // Every mutation rewrites the collection, so every record must be valid.
-    final result = <String, DocumentRecord>{};
-    for (final item in recordsJson) {
-      if (item is! Map<String, dynamic>) {
-        throw const FormatException('Invalid local document record.');
-      }
-
-      // Preserve the legacy default only when the flag is omitted.
-      if (item.containsKey('deleted') && !_isReadableFlag(item['deleted'])) {
-        throw const FormatException('Invalid local document deletion flag.');
-      }
-
-      // The model converts numeric sizes to int, which can discard a fraction.
-      final size = item['byteSize'];
-      if (size is double && (!size.isFinite || size.toInt() != size)) {
-        throw const FormatException('Invalid local document byte size.');
-      }
-
-      final record = DocumentRecord.fromJson(item);
-      if (record == null) {
-        throw const FormatException('Invalid local document record.');
-      }
-      if (result.containsKey(record.id)) {
-        throw const FormatException('Duplicate local document ID.');
-      }
-      result[record.id] = record;
-    }
-    return result;
-  }
-
-  bool _isReadableFlag(Object? value) {
-    return value is bool ||
-        (value is String && bool.tryParse(value, caseSensitive: false) != null);
+    return DocumentRecord.decodeCollection(recordsJson);
   }
 
   Future<void> _persistRecordMap(Map<String, DocumentRecord> records) async {
