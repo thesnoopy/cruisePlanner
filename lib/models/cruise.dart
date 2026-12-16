@@ -142,6 +142,7 @@ class Cruise extends Identifiable {
         period,
         cabinNumber,
         deckNumber,
+        deckname,
         excursions,
         travel,
         route,

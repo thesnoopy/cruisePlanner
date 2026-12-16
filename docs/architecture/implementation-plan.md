@@ -1,6 +1,6 @@
 # Cruise Planner 2.0 implementation and migration plan
 
-**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02 and [TB-003 local validation](#tb-003-local-validation) for P03.1.
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1 and [TB-007 validation](#tb-007-validation) for P03.2.
 
 [Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
 
@@ -31,6 +31,7 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P02 | TB-004, TB-018 disable destructive cleanup in planner and executor | P01 | Completed | Full sync and standalone phase 6 preserve originals and metadata even with a stale plan. Skipped deletions never count as completed. [Stage C accepted containment](#tb-004-validation). |
 | P03 | TB-003, TB-005, TB-007, TB-019 strict codecs and model contracts | P02 | Open | Invalid local and remote inputs cannot become save bases. Legacy fixtures round-trip. Equality and explicit clearing agree with serialization. |
 | P03.1 | TB-003 local document metadata corruption protection | P02 | Completed | Invalid local metadata blocks mutations and retains the exact stored value. Valid and legacy records remain writable. [Stage C accepted the local correction](#tb-003-local-validation). |
+| P03.2 | TB-007 cruise equality | P02 | Completed | Cruises differing only in `deckname` compare unequal, including a missing versus a populated name. [Stage C accepted the correction](#tb-007-validation). |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
 | P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. |
@@ -73,6 +74,19 @@ P03.1 covers the working tree based on `aad495a`, including [DocumentStore](../.
 
 **Stage C decision.** P03.1 is complete. Static comparison confirmed [legacy deletion flag compatibility](documents.md#local-metadata-validation). The three other mutation paths share the validated reader. Their corruption handling was checked statically. P03 remains open. [TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. Remote metadata validation, replacement JSON persistence and migration from SharedPreferences remain pending.
 
+## TB-007 validation
+
+P03.2 covers the working tree based on `13766b6`. The maintainer reported the following results for the [synthetic equality tests](../../test/tb007_cruise_equality_test.dart) and full validation.
+
+| Checkpoint | Observed result |
+| --- | --- |
+| Stage A RED | Both expected comparisons failed with IDs and timestamps held constant. Two different names compared equal, as did `null` and a populated name. All 5 positive controls passed. |
+| Stage B GREEN | All 7 unchanged regression tests passed. The controls cover equal values and hash codes, map round-trips and `copyWith` for a populated name. |
+| Full suite and analysis | 153 tests passed. `flutter analyze` reported “No issues found”. |
+| Independent review | Approved. The production diff added only `deckname` to [Cruise.props](../../lib/models/cruise.dart#L145). |
+
+**Stage C decision.** P03.2 is complete and [TB-007](../technical-backlog.md#tb-007-cruisedeckname-missing-from-equality-properties) is resolved. P03 remains open. Serialization, deserialization and nullable field semantics are unchanged.
+
 ## Source evidence
 
 The [technical backlog](../technical-backlog.md) distinguishes reported losses from verified source conditions. Static findings below support test design. The initiating device, baseline and event order for [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remain unknown.
@@ -80,7 +94,7 @@ The [technical backlog](../technical-backlog.md) distinguishes reported losses f
 | Baseline evidence | Consequence for implementation |
 | --- | --- |
 | [CruiseStore](../../lib/store/cruise_store.dart#L578) replaces aggregates and lists. Its [visible projection](../../lib/store/cruise_store.dart#L744) filters children. [Cruise attachment](../../lib/services/documents/document_attachment_service.dart#L38) writes that projection back. | Exercise independent stale writers and hidden tombstones offline. Static inventory found 31 CruiseStore construction sites across 18 production files and 10 DocumentStore calls. These counts describe source sites only. |
-| [Cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L85) falls back to a stale object. [Cruise](../../lib/models/cruise.dart) omits `deckname` from equality. Several nullable `copyWith` fields keep the old value on null. | Test deletion during editing, explicit clears and equality with controlled timestamps. |
+| [Cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L85) falls back to a stale object. Before P03.2, [Cruise](../../lib/models/cruise.dart#L138) omitted `deckname` from equality. Several nullable `copyWith` fields keep the old value on null. | Test deletion during editing, explicit clears and equality with controlled timestamps. |
 | [Aggregate](../../lib/sync/cruise_sync_service.dart#L134) and [child](../../lib/sync/cruise_sync_service.dart#L354) shortcuts can accept missing or older records. [Baseline save](../../lib/sync/cruise_sync_service.dart#L54) precedes [document work](../../lib/sync/app_sync_service.dart#L159) and [local application](../../lib/store/cruise_store.dart#L694). | Reproduce both merge levels and interrupt each acknowledgment boundary. A valid location graph alone cannot establish completeness. |
 | Before P03.1, [DocumentStore](../../lib/store/document_store.dart#L111) skipped invalid records and could return an empty map on corruption. [Remote metadata](../../lib/services/documents/document_remote_store.dart#L73) uses an unconditional write. [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L57) reuses one analysis. Before P02 this included destructive cleanup. | Keep [phase 6](../../lib/services/documents/document_sync_execution_service.dart#L276) non-destructive. Validate entire collections and replan after confirmed transitions. |
 | [Import](../../lib/services/documents/document_import_service.dart#L178) can reuse an unchecked hash. [Assignment](../../lib/services/documents/cruise_document_section_service.dart#L97) follows metadata persistence. [URL and PDF assignment](../../lib/screens/share/pending_share_assignment_screen.dart#L210) spans separate operations. | Verify bytes and make assignment recovery independent of screen lifetime. |
@@ -101,7 +115,8 @@ If a correction moves earlier, move its Stage A gate with it. Capture the old fa
 | --- | --- |
 | P01 → P02, TB-004 | [Reproduced](#tb-004-validation) with both deletion flags set and a live owner, a restore and relink after planning, or unverified retention and cross-device safety. Maintainers can rerun both paths with `flutter test test/tb004_unsafe_cleanup_test.dart`. |
 | P03.1, TB-003 local | [Reproduced and validated](#tb-003-local-validation) for malformed, duplicate and individually invalid local records. |
-| P03, TB-003 remote and separate P2 TB-007 | Exercise unsafe follow-on writes after invalid remote reads. A deck-name-only change compares equal. |
+| P03.2, TB-007 | [Reproduced and validated](#tb-007-validation) with only the deck name changed. |
+| P03, TB-003 remote | Exercise unsafe follow-on writes after invalid remote reads. |
 | P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
 | P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |
 | P07, TB-017 and TB-019 | Final child detach misses soft deletion, deleted parents retain misleading active counts, missing originals pass hash reuse, or assignment interruption leaves untracked work. |

@@ -76,11 +76,10 @@ Priorities are proposed: **P1** potential data loss/persistence integrity or ess
 ## TB-007 Cruise.deckname missing from equality properties
 
 - **Proposed priority:** P2.
-- **Status:** Open — confirmed source inconsistency; runtime effect unverified.
-- **Source evidence:** [Cruise](../lib/models/cruise.dart) includes `deckname` in `copyWith` and serialization but omits it from `props`. [CruiseSyncService._classifyEntityChange](../lib/sync/cruise_sync_service.dart) uses equality for change classification.
-- **Potential impact:** Equality-based consumers may miss a deck-name-only difference, depending on timestamps and other changed fields.
-- **Confirmation level:** Omission is statically confirmed; user-visible or sync loss has not been reproduced.
-- **Next step:** Compare otherwise identical models and merge inputs differing only in `deckname`, controlling timestamps; define a focused regression before any fix.
+- **Status.** Resolved in P03.2. P03 remains open.
+- **Reproduced defect.** [Synthetic tests](../test/tb007_cruise_equality_test.dart) showed that otherwise identical cruises compared equal when only `deckname` differed, including `null` versus a populated name. [CruiseSyncService._classifyEntityChange](../lib/sync/cruise_sync_service.dart#L419) uses this equality check. The tests establish the model defect without establishing a specific sync loss.
+- **Correction.** [Cruise.props](../lib/models/cruise.dart#L145) now includes `deckname`. Serialization, deserialization, `copyWith` and nullable field semantics are unchanged.
+- **Stage C evidence.** The maintainer reported 2 expected failures and 5 passing controls before the correction, then 7 passing regressions and 153 passing full-suite tests. `flutter analyze` reported “No issues found”. [Independent review](architecture/implementation-plan.md#tb-007-validation) approved the one-line production change.
 
 ## TB-008 Native debug labels and cached capture images
 
