@@ -1,6 +1,6 @@
 # Cruise Planner 2.0 implementation and migration plan
 
-**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covers documentation only. No regression has been run or application change validated by this plan.
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02.
 
 [Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
 
@@ -27,8 +27,8 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | ID | Scope and related findings | Depends on | Status | Acceptance criteria |
 | --- | --- | --- | --- | --- |
 | P00 | Technical contracts, agent guidance and phase tracking for TB-001 and integrity dependencies | None | Documented | Instructions, current-state references, decision record, gates and phase dependencies agree. Static checks only. |
-| P01 | TB-004 focused Stage A test for unsafe cleanup, TB-012 coverage | P00 | Pending | Maintainer-observed failure demonstrates unsafe deletion on old behavior. Test-only scope, stop for separate Stage B approval. |
-| P02 | TB-004, TB-018 disable destructive cleanup in planner and executor | P01 | Pending | Full sync and standalone phase 6 preserve bytes and history even with a stale plan. Report deferral accurately. Complete Stages B and C. |
+| P01 | TB-004 focused Stage A tests for unsafe cleanup, TB-012 coverage | P00 | Completed | The maintainer reproduced unsafe deletion in six cases. The soft-delete control passed. Stage B received separate approval. |
+| P02 | TB-004, TB-018 disable destructive cleanup in planner and executor | P01 | Completed | Full sync and standalone phase 6 preserve originals and metadata even with a stale plan. Skipped deletions never count as completed. [Stage C accepted containment](#tb-004-validation). |
 | P03 | TB-003, TB-005, TB-007, TB-019 strict codecs and model contracts | P02 | Pending | Invalid local and remote inputs cannot become save bases. Legacy fixtures round-trip. Equality and explicit clearing agree with serialization. |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
@@ -46,6 +46,19 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P17 | TB-001, TB-005, TB-010, TB-018 retire obsolete writers | P16 | Pending | Static reachability and runtime ownership checks show no legacy writer. Upgrade and recovery readers still work. |
 | P18 | All applicable P1 gates and TB-012 full acceptance | P17 | Pending | Functional, platform, multi-device, recovery and protocol evidence reviewed independently. Release blockers cleared or release withheld. |
 
+## TB-004 validation
+
+The assessment covers the P01 and P02 working tree changes based on `0f00442`. The maintainer supplied the following results for the [synthetic regression suite](../../test/tb004_unsafe_cleanup_test.dart) and related checks.
+
+| Checkpoint | Observed result |
+| --- | --- |
+| P01 · Stage A RED | All 6 regression cases failed at the preservation assertion. Both full sync and standalone phase 6 removed local and remote originals and metadata. The single soft-delete control passed. |
+| P02 · Stage B GREEN | Before the lint-only edit, 7 tests passed in the regression suite, 51 in the focused integration run and 119 in the full suite. |
+| P02 · Final checks | After the test-only `use_null_aware_elements` correction, all 7 regression tests passed again. The final analyzer reported “No issues found”. |
+| P02 · Independent review | No findings within the two reviewed production files, the [cleanup planner](../../lib/services/documents/document_cleanup_planning_service.dart) and [sync executor](../../lib/services/documents/document_sync_execution_service.dart). |
+
+**Stage C decision.** P01 and P02 meet the containment criteria for [TB-004](../technical-backlog.md#tb-004-hard-delete-reference-safety-and-stale-cleanup-plans). The planner produces no candidates. The executor independently skips supplied candidates and reports zero completed hard deletes. Phase 5 still propagates soft deletes. Safe physical deletion remains deferred to separately approved work. The P18 platform and multi-device gates remain open.
+
 ## Source evidence
 
 The [technical backlog](../technical-backlog.md) distinguishes reported losses from verified source conditions. Static findings below support test design. The initiating device, baseline and event order for [TB-001](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remain unknown.
@@ -55,14 +68,14 @@ The [technical backlog](../technical-backlog.md) distinguishes reported losses f
 | [CruiseStore](../../lib/store/cruise_store.dart#L578) replaces aggregates and lists. Its [visible projection](../../lib/store/cruise_store.dart#L744) filters children. [Cruise attachment](../../lib/services/documents/document_attachment_service.dart#L38) writes that projection back. | Exercise independent stale writers and hidden tombstones offline. Static inventory found 31 CruiseStore construction sites across 18 production files and 10 DocumentStore calls. These counts describe source sites only. |
 | [Cruise editor](../../lib/screens/details/cruise_edit_screen.dart#L85) falls back to a stale object. [Cruise](../../lib/models/cruise.dart) omits `deckname` from equality. Several nullable `copyWith` fields keep the old value on null. | Test deletion during editing, explicit clears and equality with controlled timestamps. |
 | [Aggregate](../../lib/sync/cruise_sync_service.dart#L134) and [child](../../lib/sync/cruise_sync_service.dart#L354) shortcuts can accept missing or older records. [Baseline save](../../lib/sync/cruise_sync_service.dart#L54) precedes [document work](../../lib/sync/app_sync_service.dart#L159) and [local application](../../lib/store/cruise_store.dart#L694). | Reproduce both merge levels and interrupt each acknowledgment boundary. A valid location graph alone cannot establish completeness. |
-| [DocumentStore](../../lib/store/document_store.dart#L112) skips invalid records and can return an empty map. [Remote metadata](../../lib/services/documents/document_remote_store.dart#L73) uses an unconditional write. [Execution](../../lib/services/documents/document_sync_execution_service.dart#L56) reuses one analysis, including [hard deletion](../../lib/services/documents/document_sync_execution_service.dart#L527). | Protect bytes first. Validate entire collections and replan after confirmed transitions. |
+| [DocumentStore](../../lib/store/document_store.dart#L112) skips invalid records and can return an empty map. [Remote metadata](../../lib/services/documents/document_remote_store.dart#L73) uses an unconditional write. [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L57) reuses one analysis. Before P02 this included destructive cleanup. | Keep [phase 6](../../lib/services/documents/document_sync_execution_service.dart#L276) non-destructive. Validate entire collections and replan after confirmed transitions. |
 | [Import](../../lib/services/documents/document_import_service.dart#L178) can reuse an unchecked hash. [Assignment](../../lib/services/documents/cruise_document_section_service.dart#L97) follows metadata persistence. [URL and PDF assignment](../../lib/screens/share/pending_share_assignment_screen.dart#L210) spans separate operations. | Verify bytes and make assignment recovery independent of screen lifetime. |
 
 [Dependencies](../../pubspec.yaml) and [locked versions](../../pubspec.lock) support a small Flutter composition root. Start with `path_provider` 2.1.6, `crypto` 3.0.7, `uuid` 4.5.3, `equatable` 2.0.8 and legacy `shared_preferences` 2.5.5. Validate `webdav_client` 1.2.2 before relying on its streaming, cancellation or multistatus behavior. Evaluate the existing `http` 1.6.0 dependency if necessary. Direct use of transitive Dio or XML packages would require an explicit dependency decision. No dependency change is authorized here.
 
 ## Regression gates
 
-Follow [bug analysis](../../.agents/skills/bug-analysis/SKILL.md) and [bug fix](../../.agents/skills/bug-fix/SKILL.md). Use synthetic or appropriately anonymized fixtures. P01 prepares only the TB-004 containment regression. Schedule later batches immediately before their associated correction so unrelated phases do not carry a suite of deliberately failing future tests.
+Follow [bug analysis](../../.agents/skills/bug-analysis/SKILL.md) and [bug fix](../../.agents/skills/bug-fix/SKILL.md). Use synthetic or appropriately anonymized fixtures. P01 covered only the TB-004 containment regression. Schedule later batches immediately before their associated correction so unrelated phases do not carry a suite of deliberately failing future tests.
 
 1. **Stage A.** Under a test-only authorization, write a focused regression against the old implementation. Give the maintainer the exact command and expected failure. Stop for the maintainer's result. Inspect actual output for a defect-specific RED. Missing evidence, an unexpected pass, a compile error or unrelated fixture failure cannot advance the gate. If reproduction is impractical, document the obstacle, alternative evidence, criteria and residual risk and obtain explicit approval before substitution.
 2. **Stage B.** Require separate explicit authorization after verified RED. Make the smallest approved correction, retain valid assertions, check callers and provide targeted and full human validation commands. Stop for actual maintainer-run GREEN, analyzer results and independent review.
@@ -72,7 +85,7 @@ If a correction moves earlier, move its Stage A gate with it. Capture the old fa
 
 | First affected work | Focused old-code evidence to obtain |
 | --- | --- |
-| P01 → P02, TB-004 | Both deletion flags set with a live reference, newly relinked owner or unproven retention. Observe attempted removal through full sync and direct cleanup using synthetic spies. Proposed maintainer command once created is `flutter test test/tb004_unsafe_cleanup_test.dart`. |
+| P01 → P02, TB-004 | [Reproduced](#tb-004-validation) with both deletion flags set and a live owner, a restore and relink after planning, or unverified retention and cross-device safety. Maintainers can rerun both paths with `flutter test test/tb004_unsafe_cleanup_test.dart`. |
 | P03, TB-003 and separate P2 TB-007 | Malformed, duplicate or individually invalid records permit a destructive follow-on save. A deck-name-only change compares equal. |
 | P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
 | P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |

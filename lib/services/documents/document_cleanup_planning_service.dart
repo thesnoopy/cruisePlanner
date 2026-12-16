@@ -7,26 +7,9 @@ class DocumentCleanupPlanningService {
   DocumentCleanupPlan planCleanupCandidates(
     DocumentMetadataReconciliationResult reconciliation,
   ) {
-    final plannedHardDeletes = <PlannedDocumentHardDelete>[];
-
-    for (final match in reconciliation.both) {
-      if (!match.localRecord.deleted || !match.remoteRecord.deleted) {
-        continue;
-      }
-
-      plannedHardDeletes.add(
-        PlannedDocumentHardDelete(
-          documentId: match.documentId,
-          localRecord: match.localRecord,
-          remoteRecord: match.remoteRecord,
-        ),
-      );
-    }
-
-    return DocumentCleanupPlan(
-      plannedHardDeletes: List<PlannedDocumentHardDelete>.unmodifiable(
-        plannedHardDeletes,
-      ),
+    // TB-004: matching tombstones cannot prove retention or cross-device safety.
+    return const DocumentCleanupPlan(
+      plannedHardDeletes: <PlannedDocumentHardDelete>[],
     );
   }
 }

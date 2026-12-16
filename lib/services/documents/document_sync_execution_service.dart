@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../../models/documents/document_full_sync_execution_result.dart';
@@ -275,19 +276,15 @@ class DocumentSyncExecutionService {
   Future<DocumentSyncExecutionResult> _executeAnalyzedPhase6Cleanup(
     DocumentSyncAnalysisResult analysis,
   ) async {
-    _emitProgress(
-      AppSyncProgress.cleanup(
-        totalItems: analysis.cleanupPlan.plannedHardDeletes.length,
-      ),
-    );
-    final completedHardDeleteDocumentIds = <String>[];
-    final failures = <DocumentSyncExecutionFailure>[];
-
-    await _executeHardDeletes(
-      analysis: analysis,
-      completedHardDeleteDocumentIds: completedHardDeleteDocumentIds,
-      failures: failures,
-    );
+    // TB-004: keep phase 6 non-destructive even for stale or injected plans.
+    final deferredCount = analysis.cleanupPlan.plannedHardDeletes.length;
+    if (deferredCount > 0) {
+      developer.log(
+        'Physical document cleanup disabled (deferred=$deferredCount).',
+        name: 'DocumentSyncExecutionService',
+      );
+    }
+    _emitProgress(AppSyncProgress.cleanup(totalItems: 0));
 
     return DocumentSyncExecutionResult(
       analysis: analysis,
@@ -297,10 +294,8 @@ class DocumentSyncExecutionService {
       completedLocalFileRecoveryDocumentIds: const <String>[],
       completedLocalSoftDeleteDocumentIds: const <String>[],
       completedRemoteSoftDeleteDocumentIds: const <String>[],
-      completedHardDeleteDocumentIds: List<String>.unmodifiable(
-        completedHardDeleteDocumentIds,
-      ),
-      failures: List<DocumentSyncExecutionFailure>.unmodifiable(failures),
+      completedHardDeleteDocumentIds: const <String>[],
+      failures: const <DocumentSyncExecutionFailure>[],
     );
   }
 
@@ -524,59 +519,6 @@ class DocumentSyncExecutionService {
     }
   }
 
-  Future<void> _executeHardDeletes({
-    required DocumentSyncAnalysisResult analysis,
-    required List<String> completedHardDeleteDocumentIds,
-    required List<DocumentSyncExecutionFailure> failures,
-  }) async {
-    if (analysis.cleanupPlan.plannedHardDeletes.isEmpty) {
-      return;
-    }
-
-    final remoteMetadataById = await _loadRemoteMetadataByIdForCleanup(
-      analysis: analysis,
-      failures: failures,
-    );
-    if (remoteMetadataById == null) {
-      return;
-    }
-
-    for (final hardDelete in analysis.cleanupPlan.plannedHardDeletes) {
-      try {
-        await _remoteStore.deleteDocumentFile(hardDelete.remoteRecord);
-
-        final removedRemoteRecord = remoteMetadataById.remove(
-          hardDelete.documentId,
-        );
-        try {
-          await _remoteStore.writeDocuments(
-            _sortDocuments(remoteMetadataById.values),
-          );
-        } catch (error) {
-          if (removedRemoteRecord != null) {
-            remoteMetadataById[hardDelete.documentId] = removedRemoteRecord;
-          }
-          rethrow;
-        }
-
-        await _documentFileStore.deleteFile(
-          hardDelete.localRecord.localRelativePath,
-        );
-        await _documentStore.removeDocumentMetadata(hardDelete.documentId);
-
-        completedHardDeleteDocumentIds.add(hardDelete.documentId);
-      } catch (error) {
-        failures.add(
-          DocumentSyncExecutionFailure(
-            documentId: hardDelete.documentId,
-            action: DocumentSyncExecutionAction.cleanupHardDelete,
-            errorMessage: error.toString(),
-          ),
-        );
-      }
-    }
-  }
-
   Future<Map<String, DocumentRecord>?> _loadRemoteMetadataById({
     required DocumentSyncAnalysisResult analysis,
     required List<DocumentSyncExecutionFailure> failures,
@@ -613,28 +555,6 @@ class DocumentSyncExecutionService {
           (softDelete) => softDelete.documentId,
         ),
         action: DocumentSyncExecutionAction.remoteSoftDeletePropagation,
-        errorMessage: error.toString(),
-        failures: failures,
-      );
-      return null;
-    }
-  }
-
-  Future<Map<String, DocumentRecord>?> _loadRemoteMetadataByIdForCleanup({
-    required DocumentSyncAnalysisResult analysis,
-    required List<DocumentSyncExecutionFailure> failures,
-  }) async {
-    try {
-      final remoteDocuments = await _remoteStore.readDocuments();
-      return {
-        for (final document in remoteDocuments) document.id: document,
-      };
-    } catch (error) {
-      _addCommitFailures(
-        documentIds: analysis.cleanupPlan.plannedHardDeletes.map(
-          (hardDelete) => hardDelete.documentId,
-        ),
-        action: DocumentSyncExecutionAction.cleanupHardDelete,
         errorMessage: error.toString(),
         failures: failures,
       );

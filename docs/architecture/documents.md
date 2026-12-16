@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-This describes source paths inspected statically. No file import, cleanup, remote operation, or runtime recovery was executed. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions; [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
+This description combines static source inspection with [maintainer-reported TB-004 results](implementation-plan.md#tb-004-validation) using synthetic data, isolated local files and a fake remote. Device and live-server behavior remain unverified. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions. The [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
 
 ## Existing implementation: responsibilities and storage
 
@@ -50,11 +50,15 @@ Corresponding widgets under `lib/widgets/documents/` load linked/available recor
 | 3: upload/download | `DocumentSyncPlanningService` plans local-only uploads and remote-only downloads. Execution transfers files and commits successful metadata updates, recording failures. |
 | 4: local file recovery | `DocumentLocalFileRecoveryPlanningService` selects records present and active on both sides whose local file is missing; execution downloads the file. |
 | 5: soft-delete propagation | `DocumentDeletePropagationPlanningService` plans propagation when matching records differ in their `deleted` flags. A deleted side drives propagation; there is no corresponding cruise timestamp conflict comparison here. |
-| 6: hard-delete cleanup | `DocumentCleanupPlanningService` selects matching records deleted on both sides. Execution removes remote file/metadata, then local file/metadata, with per-action failure reporting. |
+| 6: cleanup | Irreversible cleanup is disabled. The [planner](../../lib/services/documents/document_cleanup_planning_service.dart#L7) always returns an empty list of hard deletes, even when both records carry deletion flags. |
 
-Full-sync plans originate from the initial analysis. Because phase 6 requires both records already deleted in that analysis, phase-5 propagation does not automatically make a newly converged record a cleanup candidate in that same plan.
+Full sync uses one initial analysis. [Phase 5](../../lib/services/documents/document_sync_execution_service.dart#L234) still propagates soft deletes. Matching deletion flags do not trigger removal on this or subsequent runs.
 
-The executor rereads remote metadata for relevant writes, but `DocumentRemoteStore.writeDocuments()` uses `client.write()` without the conditional ETag writes used by cruise JSON. Rereading is not a compare-and-swap guarantee. Hard-delete execution does not visibly perform a fresh cruise-owner reference check immediately before deleting files. These are static observations; multi-device failure consequences remain unverified.
+[Full sync](../../lib/services/documents/document_sync_execution_service.dart#L57) and [standalone cleanup](../../lib/services/documents/document_sync_execution_service.dart#L137) share the same [phase 6 implementation](../../lib/services/documents/document_sync_execution_service.dart#L276). It skips every candidate, including those in stale or externally supplied plans. After analysis, phase 6 performs no file or metadata IO. It preserves local and remote originals, records, deletion flags and existing history.
+
+Phase 6 reports `totalItems: 0` and returns the original analysis with an empty `completedHardDeleteDocumentIds` list. If a plan contains candidates, the executor logs the deferred count without document identifiers. Deferral creates no failure or persistent retry request.
+
+For uploads and remote soft-delete propagation, the executor rereads remote metadata. `DocumentRemoteStore.writeDocuments()` still uses `client.write()` without conditional ETag protection. Concurrent writers can change the collection between the read and write (TB-002).
 
 ## Existing implementation: URL documents
 
@@ -68,7 +72,7 @@ Keep `DocumentStore` and `DocumentFileStore` local-only, with remote IO isolated
 
 ## Approved transition
 
-The phase numbers 3–6 above name existing executor stages. The [implementation plan](implementation-plan.md#phase-tracking) uses separate P00–P18 identifiers. P01 targets TB-004 first. P02 must protect both the full executor and standalone cleanup. Both phases are pending.
+The phase numbers 3–6 above name existing executor stages. The [implementation plan](implementation-plan.md#phase-tracking) uses separate P00–P18 identifiers. P01 and P02 are complete. [TB-004](../technical-backlog.md#tb-004-hard-delete-reference-safety-and-stale-cleanup-plans) is contained. A safe physical deletion mechanism remains deferred and requires separate approval and validation.
 
 P07 coordinates all five owners, verified originals, import, metadata, durable assignment and final active unlink under the [lifecycle contract](implementation-plan.md#document-lifecycle-and-assignment). Preserve ordered decisions and permanent tombstones. Keep originals for at least 365 days from confirmed deletion. Unknown dates prohibit removal. Irreversible cleanup stays disabled for the initial release. Obsolete local state generation reclamation has no authority over document content.
 
@@ -76,8 +80,8 @@ P11–P16 introduce [reconciliation and publication ordering](implementation-pla
 
 ## Known deviations
 
-Document metadata writes do not have cruise-style conditional ETag protection (TB-002). Local metadata loading skips invalid records and can return an empty map for malformed payloads (TB-003). Hard-delete selection/execution lacks an explicit final owner-reference guard (TB-004). No direct full document-sync regression suite was found (TB-012).
+Local metadata loading skips invalid records and can return an empty map for malformed payloads (TB-003). The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
 
 ## Unverified risks and future recommendations
 
-Concurrent metadata writes may overwrite changes; a corrupt local metadata payload followed by a save may replace recoverable information; stale deletion plans may affect referenced files. These are potential consequences, not reproduced bugs. Future investigations should use synthetic metadata, isolated local files, and fake/loopback remotes, and check partial failures, retries, concurrent linking/restoration, and owner deletion. Agents must never access live production data or remote WebDAV storage; explicitly authorized read-only offline diagnostics must follow [AGENTS.md](../../AGENTS.md#offline-diagnostic-data).
+Concurrent metadata writes may overwrite changes. Saving after a corrupt local metadata read may replace recoverable information. Future investigations should use synthetic metadata, isolated local files and fake or loopback remotes to check partial failures, retries, concurrent linking and restoration, and owner deletion. Agents must never access live production data or remote WebDAV storage. Explicitly authorized read-only offline diagnostics must follow [AGENTS.md](../../AGENTS.md#offline-diagnostic-data).
