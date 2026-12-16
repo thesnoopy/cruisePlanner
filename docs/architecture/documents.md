@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-This description combines static source inspection with [maintainer-reported TB-004 results](implementation-plan.md#tb-004-validation) using synthetic data, isolated local files and a fake remote. Device and live-server behavior remain unverified. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions. The [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
+This description combines static source inspection with maintainer-reported results for [TB-003 local metadata](implementation-plan.md#tb-003-local-validation) using mocked SharedPreferences and [TB-004 cleanup](implementation-plan.md#tb-004-validation) using isolated local files and a fake remote. Device and live-server behavior remain unverified. [AGENTS.md](../../AGENTS.md) defines mandatory restrictions. The [technical backlog](../technical-backlog.md) records investigation needs without authorizing fixes.
 
 ## Existing implementation: responsibilities and storage
 
@@ -17,6 +17,14 @@ This description combines static source inspection with [maintainer-reported TB-
 | [document_open_service.dart](../../lib/services/documents/document_open_service.dart) / `DocumentOpenService` | Local opening via `open_filex` and source-URL launching. |
 
 `AppSyncService._documentSyncSettings()` derives the document base from the parent directory of the configured cruise JSON file. Document metadata and cruise JSON remain separate persisted collections, with owner-side IDs connecting them.
+
+## Local metadata validation
+
+P03.1 is complete. [DocumentStore._loadRecordMap](../../lib/store/document_store.dart#L111) allows initialization when `document_store_v1` is absent and accepts an explicit empty `records` list. A present value must be a nonblank JSON string containing an object with a list of records. The reader rejects malformed input, invalid records, duplicate decoded IDs, unreadable deletion flags and numeric byte sizes that cannot be converted losslessly to integers.
+
+[Single and batch saves, soft deletion, restoration and metadata removal](../../lib/store/document_store.dart#L56) all load the complete collection before changing it. Validation failure raises a sanitized `FormatException` before any write, preserving the original preference exactly. The [regression tests](../../test/tb003_document_corruption_test.dart) cover both save methods, initial and empty stores, updates with a retained tombstone, records predating URL imports and supported string values.
+
+Static comparison with the original decoder at `7d3b769` confirmed that [`_isReadableFlag`](../../lib/store/document_store.dart#L168) accepts every representation recognized by [`DocumentRecord._readBool`](../../lib/models/documents/document_record.dart#L281). Both accept booleans and the strings `true` and `false` in any letter case, without trimming. An omitted `deleted` field retains the [default of false](../../lib/models/documents/document_record.dart#L218). Explicit `null`, numbers and unrecognized strings previously triggered that fallback. The local reader now rejects them.
 
 ## Existing implementation: all five owner types
 
@@ -80,8 +88,10 @@ P11–P16 introduce [reconciliation and publication ordering](implementation-pla
 
 ## Known deviations
 
-Local metadata loading skips invalid records and can return an empty map for malformed payloads (TB-003). The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
+[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. [Remote reads](../../lib/services/documents/document_remote_store.dart#L30) can still return an empty collection for unsupported input or skip individual records. Remote validation, [replacement JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
 
 ## Unverified risks and future recommendations
 
-Concurrent metadata writes may overwrite changes. Saving after a corrupt local metadata read may replace recoverable information. Future investigations should use synthetic metadata, isolated local files and fake or loopback remotes to check partial failures, retries, concurrent linking and restoration, and owner deletion. Agents must never access live production data or remote WebDAV storage. Explicitly authorized read-only offline diagnostics must follow [AGENTS.md](../../AGENTS.md#offline-diagnostic-data).
+Validation preserves corrupt input for recovery. A missing key alone cannot distinguish a first installation from lost prior state. A read failure may leave a [document section](../../lib/widgets/documents/cruise_documents_section.dart#L45) loading. An [owner deletion](../../lib/store/cruise_store.dart#L430) may already have been saved when document cleanup fails. Concurrent metadata writes may still overwrite changes.
+
+Future investigations should use synthetic metadata, isolated local files and fake or loopback remotes to check partial failures, retries, concurrent linking and restoration, and owner deletion. Agents must never access live production data or remote WebDAV storage. Explicitly authorized read-only offline diagnostics must follow [AGENTS.md](../../AGENTS.md#offline-diagnostic-data).

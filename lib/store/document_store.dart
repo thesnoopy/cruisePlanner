@@ -110,44 +110,64 @@ class DocumentStore {
 
   Future<Map<String, DocumentRecord>> _loadRecordMap() async {
     final prefs = await SharedPreferences.getInstance();
-    final rawValue = prefs.getString(_storageKey);
-
-    if (rawValue == null || rawValue.trim().isEmpty) {
+    if (!prefs.containsKey(_storageKey)) {
       return <String, DocumentRecord>{};
     }
 
+    final rawValue = prefs.get(_storageKey);
+    if (rawValue is! String || rawValue.trim().isEmpty) {
+      throw const FormatException('Invalid local document metadata value.');
+    }
+
+    final Object? decoded;
     try {
-      final decoded = jsonDecode(rawValue);
-      if (decoded is! Map<String, dynamic>) {
-        return <String, DocumentRecord>{};
-      }
-
-      final recordsJson = decoded['records'];
-      if (recordsJson is! List) {
-        return <String, DocumentRecord>{};
-      }
-
-      final result = <String, DocumentRecord>{};
-      for (final item in recordsJson) {
-        if (item is! Map) {
-          continue;
-        }
-
-        final normalized = Map<String, dynamic>.from(
-          item.map((key, value) => MapEntry(key.toString(), value)),
-        );
-        final record = DocumentRecord.fromJson(normalized);
-        if (record == null) {
-          continue;
-        }
-
-        result[record.id] = record;
-      }
-
-      return result;
-    } catch (_) {
-      return <String, DocumentRecord>{};
+      decoded = jsonDecode(rawValue);
+    } on FormatException {
+      // The decoder's exception can include the original metadata.
+      throw const FormatException('Malformed local document metadata JSON.');
     }
+
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid local document metadata root.');
+    }
+    final recordsJson = decoded['records'];
+    if (recordsJson is! List) {
+      throw const FormatException('Missing or invalid local document list.');
+    }
+
+    // Every mutation rewrites the collection, so every record must be valid.
+    final result = <String, DocumentRecord>{};
+    for (final item in recordsJson) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid local document record.');
+      }
+
+      // Preserve the legacy default only when the flag is omitted.
+      if (item.containsKey('deleted') && !_isReadableFlag(item['deleted'])) {
+        throw const FormatException('Invalid local document deletion flag.');
+      }
+
+      // The model converts numeric sizes to int, which can discard a fraction.
+      final size = item['byteSize'];
+      if (size is double && (!size.isFinite || size.toInt() != size)) {
+        throw const FormatException('Invalid local document byte size.');
+      }
+
+      final record = DocumentRecord.fromJson(item);
+      if (record == null) {
+        throw const FormatException('Invalid local document record.');
+      }
+      if (result.containsKey(record.id)) {
+        throw const FormatException('Duplicate local document ID.');
+      }
+      result[record.id] = record;
+    }
+    return result;
+  }
+
+  bool _isReadableFlag(Object? value) {
+    return value is bool ||
+        (value is String && bool.tryParse(value, caseSensitive: false) != null);
   }
 
   Future<void> _persistRecordMap(Map<String, DocumentRecord> records) async {
