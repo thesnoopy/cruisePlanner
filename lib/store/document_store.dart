@@ -61,6 +61,8 @@ class DocumentStore {
 
   Future<void> saveDocuments(List<DocumentRecord> documents) async {
     final records = await _loadRecordMap();
+    // Validate before map insertion can hide an invalid or duplicate row.
+    DocumentRecord.validateOriginalPaths(documents);
     for (final document in documents) {
       records[document.id] = document;
     }
@@ -139,6 +141,7 @@ class DocumentStore {
   }
 
   Future<void> _persistRecordMap(Map<String, DocumentRecord> records) async {
+    DocumentRecord.validateOriginalPaths(records.values);
     final prefs = await SharedPreferences.getInstance();
     final payload = <String, dynamic>{
       'records': records.values.map((record) => record.toJson()).toList(),

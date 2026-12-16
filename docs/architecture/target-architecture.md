@@ -355,6 +355,14 @@ Use synthetic or explicitly authorized anonymized fixtures only. Verify committe
 | Cutover | Interrupt or race migration, replay an old writer and resume an in-flight legacy operation. Verify a single writable metadata source, intact backups and no incompatible publication. |
 | Progress and retry | Preserve the cruise sync obligation through secondary failure. Distinguish skipped, pending, partial and completed work. Verify subsequent syncs converge without repeated cleanup or transfer. |
 
+#### Physical document path collisions
+
+[P03.5](implementation-plan.md#document-path-validation) establishes the logical association between a document ID, its extension and its canonical relative path. Two different canonical strings can still resolve to one file or WebDAV resource. **Production activation requires evidence of physical collision protection** on actual iOS and Android filesystems and every supported WebDAV server configuration.
+
+Evaluate the **combined local and remote metadata collections**, including tombstones. Test distinct IDs present only on opposite sides as well as collisions within each side. Cover case-insensitive filesystems, Unicode normalization, trailing dots and whitespace, reserved filenames and URL encoding and decoding through the client and server. Multiple owners of one identity remain valid.
+
+If distinct identities resolve to the same resource or resolution is ambiguous, block affected transfers, mutations and success acknowledgments. Preserve the original bytes, metadata and historical IDs for explicit recovery. Never rewrite identities to make paths unique. Record the [platform and server evidence](validation.md#physical-collision-release-gate) before activation.
+
 ## 13. Implementation planning and gates
 
 The [implementation plan](implementation-plan.md#phase-tracking) defines the sequence and acceptance criteria. No phase grants implementation authority. Intermediate builds need not support complete manual use. Avoid temporary compatibility layers solely for unfinished builds. Combining dependent adjacent phases requires explicit authorization before code changes. Keep each ID and acceptance criterion. Never introduce concurrent writable authorities or expose incomplete persistence or sync to production data.
@@ -368,6 +376,7 @@ Follow the established bug-analysis and bug-fix workflows. Start with TB-004 in 
 3. Validate local migration, corruption handling, shared scheduling, result application, cruise merge and document recovery (TB-003, TB-018, TB-019). Retire obsolete writers only after recovery is proven.
 4. Validate conditional metadata writes and backups (TB-002), resource ordering, bounded compression, per-cruise transport, migration and exclusion of incompatible writers. These integrity requirements and the applicable acceptance scenarios block protocol release. Keep unrelated native corrections separately scoped unless needed for migration safety.
 5. **Cleanup gate (TB-004).** Prove irreversible document cleanup stays disabled for the initial release. Track any future activation separately under section 11.2. Complete functional, platform and multi-device validation before production release.
+6. **Physical document path gate (TB-019).** Pass the [collision scenarios](#physical-document-path-collisions) before production activation. Logical validation and loopback tests alone cannot establish physical uniqueness.
 
 Only after corrected application release and controlled validation should real lost data be restored. Keep original backups untouched. The separate agentic documentation-policy improvement remains deferred until the TB-001 work is complete.
 

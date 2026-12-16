@@ -20,15 +20,25 @@ This description combines static source inspection with maintainer-reported resu
 
 ## Local metadata validation
 
-P03.1 is complete. [DocumentStore._loadRecordMap](../../lib/store/document_store.dart#L111) allows initialization when `document_store_v1` is absent and accepts an explicit empty `records` list. A present value must be a nonblank JSON string containing an object with a list of records. The reader rejects malformed input, invalid records, duplicate decoded IDs, unreadable deletion flags and numeric byte sizes that cannot be converted losslessly to integers.
+P03.1 is complete. [DocumentStore._loadRecordMap](../../lib/store/document_store.dart#L113) allows initialization when `document_store_v1` is absent and accepts an explicit empty `records` list. A present value must be a nonblank JSON string containing an object with a list of records. The reader rejects malformed input, invalid records, duplicate decoded IDs, unreadable deletion flags and numeric byte sizes that cannot be converted losslessly to integers.
 
 [Single and batch saves, soft deletion, restoration and metadata removal](../../lib/store/document_store.dart#L56) all load the complete collection before changing it. Validation failure raises a sanitized `FormatException` before any write, preserving the original preference exactly. The [regression tests](../../test/tb003_document_corruption_test.dart) cover both save methods, initial and empty stores, updates with a retained tombstone, records predating URL imports and supported string values.
 
-Since P03.4 both stores use [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L177). It validates all rows, checks numeric sizes before integer conversion and rejects duplicate IDs after normalization. [Deletion flags](../../lib/models/documents/document_record.dart#L313) retain the original decoder's representations from `7d3b769`. Booleans and case-insensitive strings `true` and `false` are accepted without trimming. Only omission permits the [legacy default](../../lib/models/documents/document_record.dart#L250) of false. Explicit null, numbers and unreadable strings invalidate the whole collection. Integer strings and losslessly convertible integral numbers remain supported.
+Since P03.4 both stores use [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L201). It validates all rows, checks numeric sizes before integer conversion and rejects duplicate IDs after normalization. [Deletion flags](../../lib/models/documents/document_record.dart#L339) retain the original decoder's representations from `7d3b769`. Booleans and case-insensitive strings `true` and `false` are accepted without trimming. Only omission permits the [legacy default](../../lib/models/documents/document_record.dart#L275) of false. Explicit null, numbers and unreadable strings invalidate the whole collection. Integer strings and losslessly convertible integral numbers remain supported.
+
+## Document identity and original paths
+
+[P03.5](implementation-plan.md#document-path-validation) uses [DocumentOriginalPath](../../lib/models/documents/document_original_path.dart) for the canonical local path `documents/<documentId>/original.<fileExtension>` and the corresponding WebDAV file under `documents/files/<documentId>/`. The ID must be a single path segment. Historical non-UUID IDs retain their case. The validator trims outer whitespace, handles legacy backslash separators, lowercases the extension and removes one leading dot. The source filename must agree with the normalized extension, including the importer's `bin` fallback for extensionless names.
+
+[DocumentRecord.checkedOriginalPath](../../lib/models/documents/document_record.dart#L177) compares the entire normalized path with the path derived from that record. A foreign path fails even if the actual owner is absent. Distinct IDs cannot claim the same logical path. One invalid record, including a tombstone, rejects the whole collection on local reads, initial remote reads and rereads. Multiple owners can still reference one document. Link-only text and PDF snapshots follow the same rules.
+
+[Local batch saves](../../lib/store/document_store.dart#L62) validate the inputs before indexing, so a later row cannot hide a bad entry. The [local writer](../../lib/store/document_store.dart#L143) checks the resulting collection before persistence. The [remote writer](../../lib/services/documents/document_remote_store.dart#L111) validates and encodes the collection before creating directories or writing metadata. Invalid associations never authorize transfers, recovery, soft-delete propagation or successful acknowledgments. [P03.4 reread handling](#execution-after-a-metadata-reread) preserves earlier confirmed work. No automatic repair or relocation occurs.
+
+This contract establishes logical path integrity. [Physical resource uniqueness](target-architecture.md#physical-document-path-collisions) across both collections, transfer hash verification and broader document metadata validation remain open.
 
 ## Remote metadata validation
 
-[DocumentRemoteStore.readDocuments](../../lib/services/documents/document_remote_store.dart#L31) accepts a bare JSON list or an object containing a `records` list. The legacy remote format has no mandatory schema version. The local preference still requires the object form.
+[DocumentRemoteStore.readDocuments](../../lib/services/documents/document_remote_store.dart#L30) accepts a bare JSON list or an object containing a `records` list. The legacy remote format has no mandatory schema version. The local preference still requires the object form.
 
 | Metadata GET outcome | Result used for analysis |
 | --- | --- |
@@ -36,9 +46,9 @@ Since P03.4 both stores use [DocumentRecord.decodeCollection](../../lib/models/d
 | Confirmed HTTP 404 | `null` indicates absence. Initial synchronization can create metadata if the required reread still confirms absence. |
 | Unreadable or invalid response | Initial analysis fails. The reader rejects the entire collection without forwarding a subset of valid rows. |
 
-The [HTTP classifier](../../lib/services/documents/document_remote_store.dart#L309) reads the exception's structured `response.statusCode`. A timeout, interrupted transfer, authentication failure, server error or unavailable status fails the read. Text such as “404” in a transport error or a JSON excerpt cannot establish absence. UTF-8 and JSON parsing happen outside the transport error handler. Empty or whitespace-only bodies, malformed JSON and invalid containers fail without exposing input in decoder errors.
+The [HTTP classifier](../../lib/services/documents/document_remote_store.dart#L285) reads the exception's structured `response.statusCode`. A timeout, interrupted transfer, authentication failure, server error or unavailable status fails the read. Text such as “404” in a transport error or a JSON excerpt cannot establish absence. UTF-8 and JSON parsing happen outside the transport error handler. Empty or whitespace-only bodies, malformed JSON and invalid containers fail without exposing input in decoder errors.
 
-The shared decoder rejects invalid required values and malformed individual rows. [Additional remote checks](../../lib/services/documents/document_remote_store.dart#L67) reject unsupported kind, origin and snapshot values, invalid source field types, invalid timestamp components and unsafe ID, extension or path components. Records predating URL import remain readable. [Reconciliation](../../lib/services/documents/document_metadata_reconciliation_service.dart#L20) indexes the validated rows and carries [remoteMetadataPresent](../../lib/models/documents/document_metadata_reconciliation_result.dart#L23) into the analysis even when the index is empty.
+The shared decoder rejects invalid required values and malformed individual rows. [Additional remote checks](../../lib/services/documents/document_remote_store.dart#L66) reject unsupported kind, origin and snapshot values, invalid source field types and invalid timestamp components. Records predating URL import remain readable. [Reconciliation](../../lib/services/documents/document_metadata_reconciliation_service.dart#L20) indexes the validated rows and carries [remoteMetadataPresent](../../lib/models/documents/document_metadata_reconciliation_result.dart#L23) into the analysis even when the index is empty.
 
 ## Existing implementation: all five owner types
 
@@ -89,7 +99,7 @@ Phase 6 reports `totalItems: 0` and returns the original analysis with an empty 
 
 ### Remaining write risks
 
-An initial valid list alone cannot reveal an omitted record without earlier evidence. [DocumentRemoteStore.writeDocuments](../../lib/services/documents/document_remote_store.dart#L125) replaces the collection without a conditional ETag or backup. A concurrent change after the last validated GET can still be overwritten (TB-002). Read validation provides no atomic remote transaction. [TB-018](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery) tracks uncertainty after a lost PUT response separately.
+An initial valid list alone cannot reveal an omitted record without earlier evidence. [DocumentRemoteStore.writeDocuments](../../lib/services/documents/document_remote_store.dart#L111) replaces the collection without a conditional ETag or backup. A concurrent change after the last validated GET can still be overwritten (TB-002). Read validation provides no atomic remote transaction. [TB-018](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery) tracks uncertainty after a lost PUT response separately.
 
 ## Existing implementation: URL documents
 
@@ -111,7 +121,7 @@ P11–P16 introduce [reconciliation and publication ordering](implementation-pla
 
 ## Known deviations
 
-[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. P03.1 and P03.4 protect local and remote metadata reads. [Recoverable JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
+[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. P03.1 and P03.4 protect local and remote metadata reads. [P03.5](#document-identity-and-original-paths) also protects logical path associations on reads and writes. [Recoverable JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
 
 ## Unverified risks and future recommendations
 

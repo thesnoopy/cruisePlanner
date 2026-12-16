@@ -4,16 +4,15 @@ import 'dart:typed_data';
 
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
+import '../../models/documents/document_original_path.dart';
 import '../../models/documents/document_record.dart';
 import '../../settings/webdav_settings.dart';
 import '../../sync/webdav_client_factory.dart';
 
 class DocumentRemoteStore {
-  static const String _documentsFolderName = 'documents';
   static const String _metadataFolderName = 'metadata';
   static const String _filesFolderName = 'files';
   static const String _metadataFileName = 'documents.json';
-  static const String _originalFileBaseName = 'original';
 
   const DocumentRemoteStore(this._settings);
 
@@ -84,19 +83,6 @@ class DocumentRemoteStore {
         throw const FormatException('Invalid remote document timestamp.');
       }
     }
-    try {
-      _validateDocumentId(record.id);
-    } on ArgumentError {
-      throw const FormatException('Invalid remote document ID.');
-    }
-    final segments = record.localRelativePath.split('/');
-    if (record.id.contains('\x00') ||
-        record.fileExtension.contains('\x00') ||
-        _normalizeFileExtension(record.fileExtension).isEmpty ||
-        record.localRelativePath.contains('\x00') ||
-        segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
-      throw const FormatException('Invalid remote document path.');
-    }
   }
 
   // DateTime.tryParse accepts overflow (e.g. February 31). Check the original
@@ -123,14 +109,15 @@ class DocumentRemoteStore {
   }
 
   Future<void> writeDocuments(List<DocumentRecord> documents) async {
-    await ensureRemoteDirectoriesExist();
-
-    final client = _createClient();
+    // Validate and capture the same collection before any WebDAV mutation.
+    DocumentRecord.validateOriginalPaths(documents);
     final payload = <String, dynamic>{
       'records': documents.map((document) => document.toJson()).toList(),
     };
     final data = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
 
+    await ensureRemoteDirectoriesExist();
+    final client = _createClient();
     await client.write(remoteMetadataFilePath, data);
   }
 
@@ -153,6 +140,7 @@ class DocumentRemoteStore {
     required DocumentRecord document,
     required File localFile,
   }) async {
+    final remotePath = buildRemoteFilePath(document);
     final localPath = localFile.path.trim();
     if (localPath.isEmpty) {
       throw ArgumentError.value(localFile.path, 'localFile', 'Invalid path.');
@@ -168,10 +156,7 @@ class DocumentRemoteStore {
     await _ensureDirectory(client, buildRemoteDocumentDirectoryPath(document.id));
 
     final data = await localFile.readAsBytes();
-    await client.write(
-      buildRemoteFilePath(document),
-      Uint8List.fromList(data),
-    );
+    await client.write(remotePath, Uint8List.fromList(data));
   }
 
   Future<void> downloadDocumentFile({
@@ -202,29 +187,20 @@ class DocumentRemoteStore {
   }
 
   String buildRemoteFilePath(DocumentRecord document) {
-    _validateDocumentId(document.id);
-    final extension = _normalizeFileExtension(document.fileExtension);
-    if (extension.isEmpty) {
-      throw ArgumentError.value(
-        document.fileExtension,
-        'document.fileExtension',
-        'Must not be empty.',
-      );
-    }
-
+    final path = document.checkedOriginalPath();
     return _joinPath(
-      buildRemoteDocumentDirectoryPath(document.id),
-      '$_originalFileBaseName.$extension',
+      buildRemoteDocumentDirectoryPath(path.id),
+      path.fileName,
     );
   }
 
   String buildRemoteDocumentDirectoryPath(String documentId) {
-    final normalizedDocumentId = _validateDocumentId(documentId);
+    final normalizedDocumentId = DocumentOriginalPath.checkedId(documentId);
     return _joinPath(remoteFilesDirectoryPath, normalizedDocumentId);
   }
 
   String get remoteDocumentsRootPath =>
-      _joinPath(_remoteBaseDirectoryPath, _documentsFolderName);
+      _joinPath(_remoteBaseDirectoryPath, DocumentOriginalPath.folder);
 
   String get remoteMetadataDirectoryPath =>
       _joinPath(remoteDocumentsRootPath, _metadataFolderName);
@@ -323,44 +299,6 @@ class DocumentRemoteStore {
   }
 
   String get _remoteBaseDirectoryPath => _normalizePath(_settings.remotePath);
-
-  String _validateDocumentId(String documentId) {
-    final normalized = documentId.trim();
-    if (normalized.isEmpty) {
-      throw ArgumentError.value(documentId, 'documentId', 'Must not be empty.');
-    }
-    if (normalized.contains('/') || normalized.contains('\\')) {
-      throw ArgumentError.value(
-        documentId,
-        'documentId',
-        'Must not contain path separators.',
-      );
-    }
-    if (normalized == '.' || normalized == '..') {
-      throw ArgumentError.value(documentId, 'documentId', 'Invalid value.');
-    }
-    return normalized;
-  }
-
-  String _normalizeFileExtension(String extension) {
-    final normalized = extension.trim().toLowerCase();
-    if (normalized.isEmpty) {
-      return '';
-    }
-
-    final withoutDot = normalized.startsWith('.')
-        ? normalized.substring(1)
-        : normalized;
-    if (withoutDot.isEmpty ||
-        withoutDot == '.' ||
-        withoutDot == '..' ||
-        withoutDot.contains('/') ||
-        withoutDot.contains('\\')) {
-      return '';
-    }
-
-    return withoutDot;
-  }
 
   String _normalizePath(String path) {
     var normalized = path.trim().replaceAll('\\', '/');

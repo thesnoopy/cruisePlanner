@@ -5,56 +5,24 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-class DocumentFileStore {
-  static const String _documentsFolderName = 'documents';
-  static const String _originalFileBaseName = 'original';
+import '../../models/documents/document_original_path.dart';
 
+class DocumentFileStore {
   Future<Directory> getRootDirectory() async {
     final applicationDirectory = await getApplicationDocumentsDirectory();
     return Directory(
-      p.join(applicationDirectory.path, _documentsFolderName),
+      p.join(applicationDirectory.path, DocumentOriginalPath.folder),
     );
   }
 
   Future<Directory> createDocumentDirectory(String documentId) async {
-    final normalizedDocumentId = documentId.trim();
-    if (normalizedDocumentId.isEmpty) {
-      throw ArgumentError.value(documentId, 'documentId', 'Must not be empty.');
-    }
-
-    final rootDirectory = await getRootDirectory();
-    final directory = Directory(
-      p.join(rootDirectory.path, normalizedDocumentId),
-    );
-
+    final directory = await resolveAbsoluteDocumentDirectory(documentId);
     await directory.create(recursive: true);
     return directory;
   }
 
-  String buildRelativePath(String documentId, String fileExtension) {
-    final normalizedDocumentId = documentId.trim();
-    final normalizedExtension = _normalizeExtension(fileExtension);
-
-    if (normalizedDocumentId.isEmpty) {
-      throw ArgumentError.value(documentId, 'documentId', 'Must not be empty.');
-    }
-
-    if (normalizedExtension.isEmpty) {
-      throw ArgumentError.value(
-        fileExtension,
-        'fileExtension',
-        'Must not be empty.',
-      );
-    }
-
-    return p
-        .join(
-          _documentsFolderName,
-          normalizedDocumentId,
-          '$_originalFileBaseName.$normalizedExtension',
-        )
-        .replaceAll('\\', '/');
-  }
+  String buildRelativePath(String documentId, String fileExtension) =>
+      DocumentOriginalPath(documentId, fileExtension).relativePath;
 
   Future<File> resolveAbsoluteFile(String relativePath) async {
     final normalizedRelativePath = relativePath.trim();
@@ -80,9 +48,8 @@ class DocumentFileStore {
     required String documentId,
     required String fileExtension,
   }) async {
-    await createDocumentDirectory(documentId);
-
     final relativePath = buildRelativePath(documentId, fileExtension);
+    await createDocumentDirectory(documentId);
     final destinationFile = await resolveAbsoluteFile(relativePath);
 
     await destinationFile.parent.create(recursive: true);
@@ -94,9 +61,8 @@ class DocumentFileStore {
     required String documentId,
     required String fileExtension,
   }) async {
-    await createDocumentDirectory(documentId);
-
     final relativePath = buildRelativePath(documentId, fileExtension);
+    await createDocumentDirectory(documentId);
     final destinationFile = await resolveAbsoluteFile(relativePath);
 
     await destinationFile.parent.create(recursive: true);
@@ -140,7 +106,7 @@ class DocumentFileStore {
     );
     final segments = p.split(normalizedPath);
     if (segments.length != 3 ||
-        segments.first != _documentsFolderName ||
+        segments.first != DocumentOriginalPath.folder ||
         segments[2].isEmpty) {
       return;
     }
@@ -159,23 +125,10 @@ class DocumentFileStore {
   }
 
   Future<Directory> resolveAbsoluteDocumentDirectory(String documentId) async {
-    final normalizedDocumentId = documentId.trim();
-    if (normalizedDocumentId.isEmpty) {
-      throw ArgumentError.value(documentId, 'documentId', 'Must not be empty.');
-    }
-
+    final normalizedDocumentId = DocumentOriginalPath.checkedId(documentId);
     final rootDirectory = await getRootDirectory();
     return Directory(
       p.join(rootDirectory.path, normalizedDocumentId),
     );
-  }
-
-  String _normalizeExtension(String fileExtension) {
-    final normalized = fileExtension.trim().toLowerCase();
-    if (normalized.isEmpty) {
-      return '';
-    }
-
-    return normalized.startsWith('.') ? normalized.substring(1) : normalized;
   }
 }

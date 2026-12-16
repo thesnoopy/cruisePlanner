@@ -1,4 +1,5 @@
 import 'document_kind.dart';
+import 'document_original_path.dart';
 
 enum DocumentOrigin {
   localFile,
@@ -173,6 +174,29 @@ class DocumentRecord {
     };
   }
 
+  DocumentOriginalPath checkedOriginalPath() {
+    final DocumentOriginalPath path;
+    try {
+      path = DocumentOriginalPath(id, fileExtension);
+    } on ArgumentError {
+      throw const FormatException('Invalid document ID or extension.');
+    }
+    if (!path.matches(localRelativePath, originalFileName)) {
+      throw const FormatException('Invalid document original path.');
+    }
+    return path;
+  }
+
+  /// Each canonical path includes the complete, case-preserving ID segment.
+  static void validateOriginalPaths(Iterable<DocumentRecord> records) {
+    final ids = <String>{};
+    for (final record in records) {
+      if (!ids.add(record.checkedOriginalPath().id)) {
+        throw const FormatException('Duplicate document ID.');
+      }
+    }
+  }
+
   /// Validate the complete collection before exposing a mutable save base.
   static Map<String, DocumentRecord> decodeCollection(
     List<dynamic> rows, {
@@ -196,6 +220,7 @@ class DocumentRecord {
       if (record == null) {
         throw const FormatException('Invalid document record.');
       }
+      record.checkedOriginalPath();
       if (result.containsKey(record.id)) {
         throw const FormatException('Duplicate document ID.');
       }
@@ -273,8 +298,9 @@ class DocumentRecord {
   }
 
   static String? _readRelativePath(Object? value) {
-    final normalized = _readNonEmptyString(value)?.replaceAll('\\', '/');
-    if (normalized == null ||
+    if (value is! String) return null;
+    final normalized = DocumentOriginalPath.normalizeRelativePath(value);
+    if (normalized.isEmpty ||
         normalized.startsWith('/') ||
         normalized.contains(':/') ||
         normalized.contains('../') ||

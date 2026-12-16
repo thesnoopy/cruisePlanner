@@ -1154,7 +1154,7 @@ DocumentRecord _document(String id) {
     originalFileName: '$id.pdf',
     mimeType: 'application/pdf',
     fileExtension: 'pdf',
-    localRelativePath: 'documents/$id.pdf',
+    localRelativePath: 'documents/$id/original.pdf',
     byteSize: 1024,
     contentHash: id,
     createdAt: timestamp,

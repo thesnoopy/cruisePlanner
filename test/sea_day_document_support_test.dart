@@ -214,7 +214,7 @@ DocumentRecord _sampleDocument({
     originalFileName: 'aidaheute.pdf',
     mimeType: 'application/pdf',
     fileExtension: 'pdf',
-    localRelativePath: 'documents/doc-1.pdf',
+    localRelativePath: 'documents/doc-1/original.pdf',
     byteSize: 1024,
     contentHash: 'hash-1',
     createdAt: timestamp,

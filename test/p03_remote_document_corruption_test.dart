@@ -2,17 +2,25 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cruiseplanner/models/cruise.dart';
 import 'package:cruiseplanner/models/documents/document_full_sync_execution_result.dart';
 import 'package:cruiseplanner/models/documents/document_kind.dart';
 import 'package:cruiseplanner/models/documents/document_record.dart';
 import 'package:cruiseplanner/models/documents/document_sync_execution_result.dart';
+import 'package:cruiseplanner/models/period.dart';
+import 'package:cruiseplanner/models/route/sea_day_item.dart';
+import 'package:cruiseplanner/models/ship.dart';
 import 'package:cruiseplanner/services/documents/document_file_store.dart';
+import 'package:cruiseplanner/services/documents/document_reference_cleanup_service.dart';
 import 'package:cruiseplanner/services/documents/document_remote_store.dart';
 import 'package:cruiseplanner/services/documents/document_sync_execution_service.dart';
 import 'package:cruiseplanner/settings/webdav_settings.dart';
+import 'package:cruiseplanner/store/cruise_store.dart';
 import 'package:cruiseplanner/store/document_store.dart';
+import 'package:cruiseplanner/sync/cruise_persistence_migration.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _key = 'document_store_v1';
@@ -424,6 +432,400 @@ void main() {
       );
     }
   });
+
+  group('P03.5 - document identity and original paths', () {
+    final foreign = _incoming.copyWith(
+      localRelativePath: _peer.localRelativePath,
+    );
+    final collision = _payload([_peer.toJson(), foreign.toJson()]);
+
+    _blocked(
+      'A01 download cannot overwrite another local original',
+      collision,
+      local: [_peer],
+    );
+    _blocked(
+      'A02 two remote IDs cannot populate the same path on an empty device',
+      collision,
+      local: [],
+    );
+    _scenario(
+      'A03 a foreign path is invalid even without its owner in either index',
+      _payload([foreign.toJson()]),
+      (env) async {
+        // The unindexed original must survive even without a duplicate row.
+        expect(env.filesBefore, {
+          _peer.localRelativePath: utf8.encode(_content(_peer.id)),
+        });
+        final result = await env.service.executeFullSync();
+        await env.expectPreserved(result.hasSuccessfulActions);
+        expect(result.hasAnalysisError, isTrue);
+        expect(result.executedPhases, isEmpty);
+      },
+      local: [],
+      localOriginals: [_peer],
+      remote: [_incoming],
+    );
+    _blocked(
+      'A04 a declared txt original cannot be downloaded as original.pdf',
+      _payload([
+        {
+          ..._incoming.toJson(),
+          'localRelativePath': 'documents/remote/original.pdf',
+        },
+      ]),
+      local: [],
+    );
+    _blocked(
+      'A05 a relative path outside documents cannot authorize a download',
+      _payload([
+        {
+          ..._incoming.toJson(),
+          'localRelativePath': 'archive/remote/original.txt',
+        },
+      ]),
+      local: [],
+    );
+    for (final indexed in [true, false]) {
+      _scenario(
+        'A06 upload cannot publish another original (owner indexed=$indexed)',
+        _payload([if (indexed) row]),
+        (env) async {
+          expect(env.filesBefore, {
+            _peer.localRelativePath: utf8.encode(_content(_peer.id)),
+            _upload.localRelativePath: utf8.encode(_content(_upload.id)),
+          });
+          final result = await env.service.executeFullSync();
+          await env.expectPreserved(result.hasSuccessfulActions);
+          expect(result.hasAnalysisError, isTrue);
+          expect(result.executedPhases, isEmpty);
+        },
+        local: [
+          if (indexed) _peer,
+          _upload.copyWith(localRelativePath: _peer.localRelativePath),
+        ],
+        localOriginals: [_peer, _upload],
+        remote: [if (indexed) _peer],
+      );
+    }
+
+    // Keep every known row unchanged. A new, unrelated ID must not bypass
+    // validation just because the reread allows concurrent additions.
+    final addition = _record('added').copyWith(
+      localRelativePath: _peer.localRelativePath,
+    );
+    for (final upload in [true, false]) {
+      final action = upload
+          ? DocumentSyncExecutionAction.upload
+          : DocumentSyncExecutionAction.remoteSoftDeletePropagation;
+      final known = [row, if (upload) _incoming.toJson()];
+      _scenario(
+        'A07 a foreign path added on reread invalidates ${action.name}',
+        _payload([...known, addition.toJson()]),
+        (env) async {
+          final result = await env.service.executeFullSync();
+          expect(result.hasAnalysisError, isFalse);
+          expect(env.dav.reads, 2);
+          await env.expectPreserved(result.hasSuccessfulActions);
+          final phase = upload ? result.phase3Result! : result.phase5Result!;
+          expect(phase.planInvalidated, isTrue);
+          expect(phase.failures.single.action, action);
+          expect(
+            phase.failures.single.documentId,
+            upload ? _upload.id : _peer.id,
+          );
+          if (upload) {
+            expect(result.phase4Result, isNull);
+            expect(result.phase5Result, isNull);
+          }
+          expect(result.phase6Result, isNull);
+        },
+        firstRead: _payload(known),
+        local: upload ? [_peer, _upload] : [_deleted],
+        remote: [_peer, if (upload) _incoming, addition],
+      );
+    }
+
+    _blocked(
+      'A08 one misassigned row blocks an otherwise valid bidirectional sync',
+      _payload([
+        _incoming.toJson(),
+        {...row, 'localRelativePath': 'documents/absent/original.txt'},
+      ]),
+      local: [_upload],
+    );
+    _blocked(
+      'A09 a foreign path in a tombstone cannot replace active local metadata',
+      _payload([
+        {..._deleted.toJson(), 'localRelativePath': _incoming.localRelativePath},
+      ]),
+      local: [_peer],
+    );
+    _scenario(
+      'A09 a misassigned local tombstone cannot propagate remotely',
+      _payload([row]),
+      (env) async {
+        final result = await env.service.executeFullSync();
+        await env.expectPreserved(result.hasSuccessfulActions);
+        expect(result.hasAnalysisError, isTrue);
+        expect(result.executedPhases, isEmpty);
+      },
+      local: [_deleted.copyWith(localRelativePath: _incoming.localRelativePath)],
+      localOriginals: [_peer, _incoming],
+      remote: [_peer],
+    );
+    _blocked(
+      'A03 standalone recovery cannot rely on a misassigned remote path',
+      _payload([foreign.toJson()]),
+      local: [_incoming],
+      missingFile: true,
+      phase: _Phase.recovery,
+    );
+  });
+
+  group('P03.5 - compatibility controls', () {
+    final added = _record('added');
+    _scenario(
+      'a valid unrelated addition on reread survives an upload',
+      _payload([row, added.toJson()]),
+      (env) async {
+        final result = await env.service.executeFullSync();
+        expect(result.hasFailures, isFalse, reason: result.analysisErrorMessage);
+        expect(env.dav.reads, 2);
+        expect(result.completedUploadDocumentIds, [_upload.id]);
+        expect(result.completedDownloadDocumentIds, isEmpty);
+        env.expectRemote([_peer, added, _upload]);
+        await env.expectLocal([_peer, _upload]);
+      },
+      firstRead: _payload([row]),
+      local: [_peer, _upload],
+      remote: [_peer, added],
+    );
+
+    final legacy = _record('1762600000000');
+    final legacyRow = legacy.toJson()
+      ..remove('origin')
+      ..remove('snapshotStatus')
+      ..remove('capturedAtUtc')
+      ..remove('sourceUrl')
+      ..remove('sourceHost')
+      ..remove('sourceDescription')
+      ..remove('deleted')
+      ..['localRelativePath'] = r' documents\1762600000000\original.txt ';
+    _scenario(
+      'legacy separators and non-UUID identity survive download and rewrite',
+      jsonEncode([legacyRow]),
+      (env) async {
+        expect(
+          env.files.buildRelativePath(' ${legacy.id} ', ' .TXT '),
+          legacy.localRelativePath,
+        );
+        final result = await env.service.executeFullSync();
+        expect(result.hasFailures, isFalse, reason: result.analysisErrorMessage);
+        expect(result.completedDownloadDocumentIds, [legacy.id]);
+        expect(result.completedUploadDocumentIds, [_upload.id]);
+        env.expectRemote([legacy, _upload]);
+        await env.expectLocal([legacy, _upload]);
+      },
+      remote: [legacy],
+    );
+
+    final link = _record('link-only').copyWith(
+      origin: DocumentOrigin.urlImport,
+      sourceUrl: _sourceUrl,
+      sourceHost: 'example.invalid',
+      sourceDescription: _sourceUrl,
+      snapshotStatus: DocumentSnapshotStatus.linkOnly,
+    );
+    final pdf = _record('snapshot').copyWith(
+      kind: DocumentKind.pdf,
+      originalFileName: 'snapshot.pdf',
+      mimeType: 'application/pdf',
+      fileExtension: 'pdf',
+      localRelativePath: 'documents/snapshot/original.pdf',
+      origin: DocumentOrigin.urlImport,
+      sourceUrl: _sourceUrl,
+      sourceHost: 'example.invalid',
+      snapshotStatus: DocumentSnapshotStatus.available,
+      capturedAtUtc: DateTime.utc(2024),
+    );
+    _scenario(
+      'link-only upload and PDF snapshot download keep distinct originals',
+      _payload([pdf.toJson()]),
+      (env) async {
+        final result = await env.service.executeFullSync();
+        expect(result.hasFailures, isFalse, reason: result.analysisErrorMessage);
+        expect(result.completedUploadDocumentIds, [link.id]);
+        expect(result.completedDownloadDocumentIds, [pdf.id]);
+        expect(result.completedHardDeleteDocumentIds, isEmpty);
+        env.expectRemote([link, pdf]);
+        await env.expectLocal([link, pdf]);
+      },
+      local: [link],
+      remote: [pdf],
+    );
+
+    _scenario(
+      'a cruise and sea day share one original without duplicate transfers',
+      _payload([row]),
+      (env) async {
+        final date = DateTime.utc(2026, 1, 1);
+        final cruise = Cruise(
+          id: 'owner',
+          title: 'Synthetic cruise',
+          ship: const Ship(name: 'Test ship'),
+          period: Period(start: date, end: DateTime.utc(2026, 1, 7)),
+          documentIds: [_peer.id],
+          route: [
+            SeaDayItem(id: 'day', date: date, documentIds: [_peer.id]),
+          ],
+        );
+        final prefs = await SharedPreferences.getInstance();
+        final payload = jsonEncode(cruiseStoragePayload([cruise]));
+        await prefs.setString('cruises_json_v3', payload);
+        final store = CruiseStore();
+        addTearDown(store.dispose);
+        final references = DocumentReferenceCleanupService(cruiseStore: store);
+        expect(await references.countDocumentReferences(_peer.id), 2);
+        final result = await env.service.executeFullSync();
+        expect(result.hasFailures, isFalse, reason: result.analysisErrorMessage);
+        await env.expectPreserved(result.hasSuccessfulActions);
+        expect(prefs.getString('cruises_json_v3'), payload);
+        expect(await references.countDocumentReferences(_peer.id), 2);
+        await env.expectLocal([_peer]);
+      },
+      local: [_peer],
+      remote: [_peer],
+    );
+
+    _scenario(
+      'P03.1 duplicate local ID blocks sync before publication',
+      _payload([]),
+      (env) async {
+        final result = await env.service.executeFullSync();
+        expect(result.hasAnalysisError, isTrue);
+        expect(result.executedPhases, isEmpty);
+        await env.expectPreserved(result.hasSuccessfulActions);
+      },
+      local: [_peer, _deleted],
+      localOriginals: [_peer],
+      remote: [],
+    );
+  });
+
+  group('P03.5 - validation at read and write boundaries', () {
+    final foreign = _incoming.copyWith(
+      localRelativePath: _peer.localRelativePath,
+    );
+    _blocked(
+      'the source filename contradicts an otherwise consistent extension',
+      _payload([{...row, 'originalFileName': 'guide.pdf'}]),
+    );
+    _blocked(
+      'path comparison preserves the exact case of the ID',
+      _payload([{...row, 'id': 'Shared'}]),
+    );
+    _blocked(
+      'an ID cannot introduce another directory even in a matching path',
+      _payload([_record('parent/child').toJson()]),
+    );
+
+    _scenario(
+      'a corrupt local tombstone blocks an unrelated save',
+      _payload([row]),
+      (env) async {
+        await expectLater(
+          DocumentStore().saveDocument(_upload),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+      local: [_peer, foreign.copyWith(deleted: true)],
+      localOriginals: [_peer],
+    );
+    _scenario(
+      'a new local record cannot claim an original without local metadata',
+      _payload([row]),
+      (env) async {
+        await expectLater(
+          DocumentStore().saveDocument(foreign),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+      localOriginals: [_upload, _peer],
+    );
+    _scenario(
+      'a mixed local batch cannot persist a valid subset',
+      _payload([row]),
+      (env) async {
+        await expectLater(
+          DocumentStore().saveDocuments([_peer, foreign]),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+    );
+    _scenario(
+      'a later row cannot mask an invalid local batch entry',
+      _payload([row]),
+      (env) async {
+        await expectLater(
+          DocumentStore().saveDocuments([foreign, _incoming]),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+    );
+    _scenario(
+      'a remote write rejects an invalid tombstone before directory creation',
+      _payload([row]),
+      (env) async {
+        final store = DocumentRemoteStore(env.dav.settings);
+        await expectLater(
+          store.writeDocuments([_peer, foreign.copyWith(deleted: true)]),
+          throwsFormatException,
+        );
+        expect(env.dav.reads, 0);
+        await env.expectPreserved(false);
+      },
+    );
+    _scenario(
+      'remote writes reject duplicate IDs after whitespace normalization',
+      _payload([row]),
+      (env) async {
+        final store = DocumentRemoteStore(env.dav.settings);
+        await expectLater(
+          store.writeDocuments([_peer, _deleted.copyWith(id: ' shared ')]),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+    );
+    test('mixed-case IDs, normalized extensions and extensionless sources', () {
+      final records = DocumentRecord.decodeCollection([
+        {
+          ...row,
+          'id': ' Guide-42 ',
+          'fileExtension': ' .TXT ',
+          'originalFileName': 'Notes.TXT',
+          'localRelativePath': r' documents\Guide-42\original.txt ',
+        },
+        {
+          ...row,
+          'originalFileName': 'README',
+          'fileExtension': 'bin',
+          'localRelativePath': 'documents/shared/original.bin',
+        },
+      ]);
+      expect(records.keys, ['Guide-42', 'shared']);
+      expect(
+        records['Guide-42']!.localRelativePath,
+        'documents/Guide-42/original.txt',
+      );
+      expect(records['shared']!.originalFileName, 'README');
+    });
+  });
 }
 
 enum _Phase { full, transfer, recovery, cleanup }
@@ -489,9 +891,14 @@ void _rereadTests(String name, String? metadata, {int? status}) {
   }
 }
 
-String _content(String id) => 'Synthetic TB-003 file $id';
+const _sourceUrl = 'https://example.invalid/synthetic';
+String _content(String id) => switch (id) {
+  'link-only' => '$_sourceUrl\n',
+  'snapshot' => '%PDF-1.4\n% Synthetic snapshot\n%%EOF\n',
+  _ => 'Synthetic TB-003 file $id',
+};
 String _remotePath(DocumentRecord r) =>
-    '/sync/documents/files/${r.id}/original.txt';
+    '/sync/documents/files/${r.id}/original.${r.fileExtension}';
 String _payload(List<Object?> rows) => jsonEncode({'records': rows});
 
 DocumentRecord _record(String id) {
@@ -518,6 +925,7 @@ void _scenario(
   Future<void> Function(_Fixture) check, {
   List<DocumentRecord>? local,
   List<DocumentRecord>? remote,
+  List<DocumentRecord>? localOriginals,
   bool missingFile = false,
   String? firstRead,
   int? status,
@@ -534,9 +942,11 @@ void _scenario(
     });
     final files = _Files(directory);
     if (!missingFile) {
-      for (final record in records) {
+      // Seed the actual originals independently of any corrupt metadata.
+      for (final record in localOriginals ?? records) {
         final file = await files.resolveAbsoluteFile(record.localRelativePath);
-        await file.writeAsString(_content(record.id));
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(utf8.encode(_content(record.id)));
       }
     }
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -555,9 +965,9 @@ void _scenario(
       await requests.cancel();
     });
     for (final record in remote ?? [_peer, _incoming]) {
-      dav.files[_remotePath(record)] = _content(record.id);
+      dav.originals[_remotePath(record)] = utf8.encode(_content(record.id));
     }
-    final fixture = _Fixture(dav, files, original, await files.snapshot());
+    final fixture = _Fixture(dav, files, original, await files.snapshotBytes());
     await HttpOverrides.runWithHttpOverrides(() => check(fixture), dav);
   });
 }
@@ -565,12 +975,17 @@ void _scenario(
 class _Fixture {
   _Fixture(this.dav, this.files, this.localBefore, this.filesBefore)
       : remoteBefore = dav.metadata,
+        remoteBytesBefore = {
+          for (final entry in dav.originals.entries)
+            entry.key: List<int>.of(entry.value),
+        },
         remoteFilesBefore = Map.of(dav.files);
 
   final _Dav dav;
   final _Files files;
   final String localBefore;
-  final Map<String, String> filesBefore;
+  final Map<String, List<int>> filesBefore;
+  final Map<String, List<int>> remoteBytesBefore;
   final String? remoteBefore;
   final Map<String, String> remoteFilesBefore;
 
@@ -588,13 +1003,15 @@ class _Fixture {
       'operations after metadata GET': dav.effects,
       'remote metadata preserved': dav.metadata == remoteBefore,
       'remote originals': dav.files,
+      'remote bytes by path': dav.originals,
       'local metadata preserved': prefs.getString(_key) == localBefore,
-      'local originals': await files.snapshot(),
+      'local originals': await files.snapshotBytes(),
       'any completed action': acknowledged,
     }, {
       'operations after metadata GET': [],
       'remote metadata preserved': true,
       'remote originals': remoteFilesBefore,
+      'remote bytes by path': remoteBytesBefore,
       'local metadata preserved': true,
       'local originals': filesBefore,
       'any completed action': false,
@@ -620,6 +1037,9 @@ class _Fixture {
       unorderedEquals(expected.where((r) => !r.deleted).map((r) => r.id)),
     );
     expect(await files.snapshot(), {for (final r in expected) r.id: _content(r.id)});
+    expect(await files.snapshotBytes(), {
+      for (final r in expected) r.localRelativePath: utf8.encode(_content(r.id)),
+    });
   }
 }
 
@@ -630,19 +1050,35 @@ class _Files extends DocumentFileStore {
 
   @override
   Future<File> resolveAbsoluteFile(String relativePath) async {
-    final record = [_peer, _incoming, _upload].singleWhere(
-      (r) => r.localRelativePath == relativePath,
+    // Mirror DocumentFileStore with the temporary application directory.
+    // Allow wrong document paths inside it so the real IO effects are visible.
+    final path = p.join(
+      directory.path,
+      relativePath.trim().replaceAll('/', p.separator),
     );
-    return File('${directory.path}/${record.id}');
+    if (!p.isWithin(directory.path, p.normalize(path))) {
+      throw StateError('File outside the isolated test directory.');
+    }
+    return File(path);
   }
 
-  Future<Map<String, String>> snapshot() async {
-    final result = <String, String>{};
-    await for (final file in directory.list()) {
-      result[file.uri.pathSegments.last] = await File(file.path).readAsString();
+  Future<Map<String, List<int>>> snapshotBytes() async {
+    final result = <String, List<int>>{};
+    final entries = directory.list(recursive: true, followLinks: false);
+    await for (final file in entries) {
+      if (file is File) {
+        final relative = p.relative(file.path, from: directory.path);
+        result[relative.replaceAll(p.separator, '/')] = await file.readAsBytes();
+      }
     }
     return result;
   }
+
+  // Retain the original ID-based text assertion for successful transfers.
+  Future<Map<String, String>> snapshot() async => {
+    for (final entry in (await snapshotBytes()).entries)
+      p.posix.basename(p.posix.dirname(entry.key)): utf8.decode(entry.value),
+  };
 }
 
 // Keep the real DocumentRemoteStore decoder, WebDAV exceptions and writes.
@@ -664,7 +1100,10 @@ class _Dav extends HttpOverrides {
   final int? status;
   final Exception? connectionError;
   final bool interrupted;
-  final files = <String, String>{};
+  final originals = <String, List<int>>{};
+  Map<String, String> get files => {
+    for (final entry in originals.entries) entry.key: utf8.decode(entry.value),
+  };
   final effects = <String>[];
   final _clients = <HttpClient>[];
   int reads = 0;
@@ -705,7 +1144,10 @@ class _Dav extends HttpOverrides {
 
   Future<void> handle(HttpRequest request) async {
     final path = request.uri.path;
-    final body = await utf8.decoder.bind(request).join();
+    final body = <int>[];
+    await for (final chunk in request) {
+      body.addAll(chunk);
+    }
     final response = request.response;
     if (request.method == 'GET' && path == _metadata) {
       reads++;
@@ -735,24 +1177,24 @@ class _Dav extends HttpOverrides {
         case 'MKCOL':
           response.statusCode = 201;
         case 'GET':
-          final original = files[path];
+          final original = originals[path];
           if (original == null) {
             response.statusCode = 404;
           } else {
-            response.write(original);
+            response.add(original);
           }
         case 'PUT':
           if (path == _metadata) {
-            metadata = body;
+            metadata = utf8.decode(body);
           } else {
-            files[path] = body;
+            originals[path] = body;
           }
           response.statusCode = 201;
         case 'DELETE':
           if (path == _metadata) {
             metadata = null;
           } else {
-            files.remove(path);
+            originals.remove(path);
           }
           response.statusCode = 204;
         default:

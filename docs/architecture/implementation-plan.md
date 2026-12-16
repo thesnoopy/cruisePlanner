@@ -1,6 +1,6 @@
 # Cruise Planner 2.0 implementation and migration plan
 
-**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1, [TB-007 validation](#tb-007-validation) for P03.2, [nullable field validation](#nullable-field-validation) for P03.3 and [TB-003 remote validation](#tb-003-remote-validation) for P03.4.
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1, [TB-007 validation](#tb-007-validation) for P03.2, [nullable field validation](#nullable-field-validation) for P03.3, [TB-003 remote validation](#tb-003-remote-validation) for P03.4 and [document path validation](#document-path-validation) for P03.5.
 
 [Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
 
@@ -34,6 +34,8 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P03.2 | TB-007 cruise equality | P02 | Completed | Cruises differing only in `deckname` compare unequal, including a missing versus a populated name. [Stage C accepted the correction](#tb-007-validation). |
 | P03.3 | TB-005 nullable model mutations and editor saves | P02 | Completed | [Stage C accepted](#nullable-field-validation) explicit clearing across 34 model fields, compatible legacy calls and the tested editor safeguards. |
 | P03.4 | TB-003 remote document metadata corruption protection | P02 | Completed | [Stage C accepted](#tb-003-remote-validation) complete remote reads, explicit resource presence and invalidation of dependent actions after an untrusted reread. |
+| P03.5 | TB-019, TB-003 document identity and original path integrity | P02 | Completed | [Stage C accepted](#document-path-validation) the shared logical path contract for local and remote reads and writes. The [physical collision gate](target-architecture.md#physical-document-path-collisions) remains open. |
+| P03.6 | Cruise preference and baseline presence | P02 | Pending | Next P03 package. Distinguish absent cruise preferences and baselines from present but invalid values before using them as state. |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
 | P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. Enforce the [payment editing rules](target-architecture.md#excursion-payment-editing) on current state. |
@@ -65,7 +67,7 @@ The assessment covers the P01 and P02 working tree changes based on `0f00442`. T
 
 ## TB-003 local validation
 
-P03.1 covers the working tree based on `aad495a`, including [DocumentStore](../../lib/store/document_store.dart#L111) and the [regression suite](../../test/tb003_document_corruption_test.dart). The maintainer reported the following results using synthetic records and mocked SharedPreferences for the local regressions.
+P03.1 covers the working tree based on `aad495a`, including [DocumentStore](../../lib/store/document_store.dart#L113) and the [regression suite](../../test/tb003_document_corruption_test.dart). The maintainer reported the following results using synthetic records and mocked SharedPreferences for the local regressions.
 
 | Checkpoint | Observed result |
 | --- | --- |
@@ -116,7 +118,19 @@ P03.4 covers the working tree based on `fba8323` on `fix/TB-001-multi-device-syn
 
 **Stage C decision.** P03.4 is complete. [Remote metadata validation](documents.md#remote-metadata-validation) preserves confirmed absence separately from an empty collection. [Execution](documents.md#execution-after-a-metadata-reread) blocks dependent work after an untrusted reread and retains earlier confirmations. TB-004 containment remains in force. TB-003 stays partially resolved pending recoverable persistence and migration. These results establish no device, production recovery, concurrent-write or release guarantees.
 
-**Remaining P03 work.** P03 stays open. Complete the [strict codec checks](#local-commit-and-recovery) across local and remote inputs, including raw shapes, supported versions and types, unique identities, timestamps, paths, hashes and references. Verify legacy round-trips, rejection of invalid save bases and agreement between serialization, equality, copying and explicit clearing across the remaining models. Retain the completed P03.1–P03.4 regressions. P04 and P05 remain pending.
+## Document path validation
+
+**Stage C decision.** P03.5 is **Completed** for the Stage B working tree based on `8861032`. A syntactically relative path could point at another identity's original, allowing replacement or publication of the wrong bytes. The [shared path contract](documents.md#document-identity-and-original-paths) now rejects the affected collection before use. P03.4 plan invalidation and TB-004 cleanup containment remain in force.
+
+| Evidence | Accepted result |
+| --- | --- |
+| Maintainer Stage A | 13 expected failures and 92 passing controls across 105 tests. |
+| Maintainer Stage B | [115 focused tests](validation.md#document-identity-and-original-paths), 34 P03.1 and TB-004 regressions and 359 full-suite tests passed. `flutter analyze` reported “No issues found!” |
+| Independent architectural review | Accepted the complete diff including `DocumentOriginalPath`, outgoing validation before batch entries can be hidden, historical compatibility, preserved assertions and both separately authorized fixture literals. |
+
+**Release boundary.** Logical path integrity is established within this scope. [Physical collision protection](target-architecture.md#physical-document-path-collisions) across combined local and remote records still blocks production activation. TB-003 and TB-019 remain partially resolved. TB-001 remains open.
+
+**Remaining P03 work.** P03 stays open. **P03.6 — Cruise preference and baseline presence** is next and has not started. Broader document metadata validation and transfer hash verification remain separate pending P03 packages. Complete the [strict codec checks](#local-commit-and-recovery) across local and remote inputs, including raw shapes, supported versions and types, unique identities, timestamps, paths, hashes and references. Verify legacy round-trips, rejection of invalid save bases and agreement between serialization, equality, copying and explicit clearing across the remaining models. Retain the completed P03.1–P03.5 regressions. P04 and P05 remain pending.
 
 ## Source evidence
 
@@ -127,7 +141,7 @@ The [technical backlog](../technical-backlog.md) distinguishes reported losses f
 | [CruiseStore](../../lib/store/cruise_store.dart#L578) replaces aggregates and lists. Its [visible projection](../../lib/store/cruise_store.dart#L744) filters children. [Cruise attachment](../../lib/services/documents/document_attachment_service.dart#L38) writes that projection back. | Exercise independent stale writers and hidden tombstones offline. Static inventory found 31 CruiseStore construction sites across 18 production files and 10 DocumentStore calls. These counts describe source sites only. |
 | Before P03.3 the cruise editor could reuse a stale record and nullable edits could retain cleared values. The [current editor](../../lib/screens/details/cruise_edit_screen.dart#L88) reloads the full active record and preserves hidden children. | Retain [P03.3 coverage](#nullable-field-validation). Test deletion and concurrent writes across all command and editor paths. |
 | [Aggregate](../../lib/sync/cruise_sync_service.dart#L134) and [child](../../lib/sync/cruise_sync_service.dart#L354) shortcuts can accept missing or older records. [Baseline save](../../lib/sync/cruise_sync_service.dart#L54) precedes [document work](../../lib/sync/app_sync_service.dart#L159) and [local application](../../lib/store/cruise_store.dart#L694). | Reproduce both merge levels and interrupt each acknowledgment boundary. A valid location graph alone cannot establish completeness. |
-| Before P03.1 local corruption could become an empty save base. Before P03.4 remote reads could also yield partial collections. Both readers now use [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L177). [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L59) checks rereads against one analysis. [Remote writes](../../lib/services/documents/document_remote_store.dart#L125) remain unconditional. | Preserve [plan invalidation](../../lib/services/documents/document_sync_execution_service.dart#L547) and [phase 6 containment](../../lib/services/documents/document_sync_execution_service.dart#L291). Replanning after confirmations and conditional publication remain future work. |
+| Before P03.1 local corruption could become an empty save base. Before P03.4 remote reads could also yield partial collections. Both readers now use [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L201). [Full sync](../../lib/services/documents/document_sync_execution_service.dart#L59) checks rereads against one analysis. [Remote writes](../../lib/services/documents/document_remote_store.dart#L111) remain unconditional. | Preserve [plan invalidation](../../lib/services/documents/document_sync_execution_service.dart#L547) and [phase 6 containment](../../lib/services/documents/document_sync_execution_service.dart#L291). Replanning after confirmations and conditional publication remain future work. |
 | [Import](../../lib/services/documents/document_import_service.dart#L178) can reuse an unchecked hash. [Assignment](../../lib/services/documents/cruise_document_section_service.dart#L97) follows metadata persistence. [URL and PDF assignment](../../lib/screens/share/pending_share_assignment_screen.dart#L210) spans separate operations. | Verify bytes and make assignment recovery independent of screen lifetime. |
 
 [Dependencies](../../pubspec.yaml) and [locked versions](../../pubspec.lock) support a small Flutter composition root. Start with `path_provider` 2.1.6, `crypto` 3.0.7, `uuid` 4.5.3, `equatable` 2.0.8 and legacy `shared_preferences` 2.5.5. Validate `webdav_client` 1.2.2 before relying on its streaming, cancellation or multistatus behavior. Evaluate the existing `http` 1.6.0 dependency if necessary. Direct use of transitive Dio or XML packages would require an explicit dependency decision. No dependency change is authorized here.
@@ -149,6 +163,7 @@ If a correction moves earlier, move its Stage A gate with it. Capture the old fa
 | P03.2, TB-007 | [Reproduced and validated](#tb-007-validation) with only the deck name changed. |
 | P03.3, TB-005 | [Reproduced and validated](#nullable-field-validation) explicit clears for 34 model fields. Preserve the original assertions when moving to targeted commands. |
 | P03.4, TB-003 remote | [Reproduced and validated](#tb-003-remote-validation) unsafe follow-on mutations after invalid reads. Retain the [remote regressions](validation.md#remote-document-metadata) for independent phases, failed rereads and partial success. |
+| P03.5, TB-019 and TB-003 | [Reproduced and validated](#document-path-validation) cross-identity path claims. Preserve the path-based fixture, byte comparisons, mutation checks and acknowledgment assertions. |
 | P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
 | P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |
 | P07, TB-017 and TB-019 | Final child detach misses soft deletion, deleted parents retain misleading active counts, missing originals pass hash reuse, or assignment interruption leaves untracked work. |
