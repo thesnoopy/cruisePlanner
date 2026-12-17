@@ -1,3 +1,4 @@
+import '../sync_metadata.dart';
 import 'document_kind.dart';
 import 'document_original_path.dart';
 
@@ -197,6 +198,33 @@ class DocumentRecord {
     }
   }
 
+  static final _sha256 = RegExp(r'^[0-9a-fA-F]{64}$');
+
+  void _validateMetadata() {
+    if (title.trim().isEmpty || mimeType.trim().isEmpty || byteSize < 0 ||
+        !_sha256.hasMatch(contentHash)) {
+      throw const FormatException('Invalid document metadata.');
+    }
+    if (origin == DocumentOrigin.urlImport || snapshotStatus != null ||
+        sourceUrl != null) {
+      final uri = Uri.tryParse(sourceUrl?.trim() ?? '');
+      if (uri == null || uri.host.isEmpty ||
+          !(uri.isScheme('http') || uri.isScheme('https'))) {
+        throw const FormatException('Invalid document source URL.');
+      }
+    }
+  }
+
+  static Map<String, dynamic> storagePayload(Iterable<DocumentRecord> records) {
+    validateOriginalPaths(records);
+    final rows = <Map<String, dynamic>>[];
+    for (final record in records) {
+      record._validateMetadata();
+      rows.add(record.toJson());
+    }
+    return {'records': rows};
+  }
+
   /// Validate the complete collection before exposing a mutable save base.
   static Map<String, DocumentRecord> decodeCollection(
     List<dynamic> rows, {
@@ -220,6 +248,19 @@ class DocumentRecord {
       if (record == null) {
         throw const FormatException('Invalid document record.');
       }
+      // Check the raw values against the model's legacy defaults.
+      if (row['kind'] != record.kind.jsonValue ||
+          (row.containsKey('origin') && row['origin'] != record.origin.jsonValue) ||
+          row['snapshotStatus'] != record.snapshotStatus?.jsonValue ||
+          (row['capturedAtUtc'] != null && record.capturedAtUtc == null)) {
+        throw const FormatException('Invalid document properties.');
+      }
+      for (final key in const ['sourceUrl', 'sourceDescription', 'sourceHost']) {
+        if (row[key] != null && row[key] is! String) {
+          throw const FormatException('Invalid document source.');
+        }
+      }
+      record._validateMetadata();
       record.checkedOriginalPath();
       if (result.containsKey(record.id)) {
         throw const FormatException('Duplicate document ID.');
@@ -359,7 +400,7 @@ class DocumentRecord {
     }
 
     if (value is String && value.trim().isNotEmpty) {
-      return DateTime.tryParse(value);
+      return tryParsePersistedDateTime(value);
     }
 
     return null;

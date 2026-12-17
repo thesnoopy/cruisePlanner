@@ -21,6 +21,7 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [cruise_location_webdav_test.dart](../../test/cruise_location_webdav_test.dart) | Real transport against a loopback server: schema checks, ETags, conditional PUT, backup fallback, and concurrent remote changes. |
 | [p03_cruise_preference_presence_test.dart](../../test/p03_cruise_preference_presence_test.dart) | Preference presence, failed loads and mutations, baseline compatibility and full app sync against loopback WebDAV. |
 | [p03_cruise_json_structure_test.dart](../../test/p03_cruise_json_structure_test.dart) | Schema and collection rejection, legacy migration, intentional empties and sync side effects across preferences, baselines and loopback WebDAV. |
+| [p03_codec_integrity_test.dart](../../test/p03_codec_integrity_test.dart) | Shared index and stop scopes, migration, reconciliation, serialization, payment history, timestamp precision and all seven travel types. |
 | [tb003_document_corruption_test.dart](../../test/tb003_document_corruption_test.dart) | Local collection validation and exact preference preservation on rejected saves. |
 | [tb004_unsafe_cleanup_test.dart](../../test/tb004_unsafe_cleanup_test.dart) | Full sync and standalone cleanup with synthetic files, tombstones and stale plans. |
 | [p03_remote_document_corruption_test.dart](../../test/p03_remote_document_corruption_test.dart) | Local and remote identity and original path checks, outgoing writes, remote metadata validation, resource presence, dependent actions, partial completion and original preservation through full sync and standalone phases. |
@@ -36,6 +37,21 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [widget_test.dart](../../test/widget_test.dart) | Empty placeholder; no root-app smoke coverage. |
 
 Test files contain their own helpers, including fake settings, in-memory WebDAV, injected runners and controllers, and temporary PDF files. The cruise and document WebDAV suites exercise production clients against isolated loopback servers. The cruise suite uses `_DavServer`, `_LoopbackHttpOverrides` and the migration test's `legacyLocationPayload`. The document suite uses synthetic files, mocked SharedPreferences and scripted HTTP responses. These tests cover component integration. Native device and live-server behavior remain unverified.
+
+### Package A codec integrity
+
+The maintainer reported **230 passing tests and 50 expected defect-specific failures** on the Stage A working tree based on `cd78c3b`. There were no unexpected fixture or compilation failures. Independent review accepted that RED evidence.
+
+Stage B retains the regression assertions and adds controls for payment omissions, timestamp precision and rejected store replacement. The app sync and sea-day fixtures now use synthetic SHA-256 values. The second cruise in the publication fixture has distinct location IDs and matching references.
+
+**Stage C accepted.** Package A, P03 and P03.8 are **Completed**. The maintainer confirmed that the focused regressions, integration tests and full suite below all passed and that `flutter analyze` reported no issues. Independent production architecture review accepted the implementation. The [URL host validation follow-up](../technical-backlog.md#tb-019-import-and-file-transfer-integrity) belongs to Package C. TB-001 remains open.
+
+```sh
+flutter test test/p03_codec_integrity_test.dart test/p03_cruise_json_structure_test.dart test/p03_remote_document_corruption_test.dart --reporter expanded
+flutter test test/app_sync_service_test.dart test/sea_day_document_support_test.dart test/cruise_location_migration_test.dart test/cruise_location_webdav_test.dart test/tb003_document_corruption_test.dart
+flutter test
+flutter analyze
+```
 
 ### Cruise JSON structure and schema
 
@@ -74,7 +90,7 @@ Maintainers can rerun the focused suite locally with `flutter test test/p03_crui
 
 [Stage C accepted P03.5](implementation-plan.md#document-path-validation) on the Stage B working tree based on `8861032`. The maintainer reported 13 expected RED failures and 92 passing controls. Stage B kept all 105 cases and assertions and added ten focused checks. All **115 focused tests** passed. The maintainer also reported **34 passing P03.1 and TB-004 regressions**, **359 passing full-suite tests** and “No issues found!” from `flutter analyze`. Focused counts overlap the full suite.
 
-The [fixture](../../test/p03_remote_document_corruption_test.dart#L1052) resolves the supplied relative path and compares original bytes by path before and after execution. It checks stored metadata, transfer attempts and acknowledgments separately. Cases include foreign paths with no owner row, contradictory extensions, tombstones, mixed batches and invalid rereads. Controls cover valid transfers, shared owners, historical IDs and separators, link-only documents and snapshots. Independent review confirmed the only changes to the [app sync](../../test/app_sync_service_test.dart#L1157) and [sea day](../../test/sea_day_document_support_test.dart#L217) fixtures were the approved path literals.
+The [fixture](../../test/p03_remote_document_corruption_test.dart#L1135) resolves the supplied relative path and compares original bytes by path before and after execution. It checks stored metadata, transfer attempts and acknowledgments separately. Cases include foreign paths with no owner row, contradictory extensions, tombstones, mixed batches and invalid rereads. Controls cover valid transfers, shared owners, historical IDs and separators, link-only documents and snapshots. Independent review at P03.5 confirmed the only changes to the [app sync](../../test/app_sync_service_test.dart#L1170) and [sea day](../../test/sea_day_document_support_test.dart#L218) fixtures were the approved path literals.
 
 The maintainer observed a `MissingPluginException` during `UrlDocumentService` tests despite the passing suite. [TB-012](../technical-backlog.md#tb-012-document-sync-and-native-regression-coverage-gaps) tracks test isolation for background synchronization.
 
@@ -135,11 +151,11 @@ Preserve meaningful regression assertions. Do not delete, skip or weaken tests t
 
 | Current assertion | Required review |
 | --- | --- |
-| [Sea-day detach](../../test/sea_day_document_support_test.dart#L107) expects an active record after the sole unlink. | P07 must prove soft deletion or protected pending review, retained bytes, idempotency and continued active use when another owner exists. |
-| [Deleted excursion](../../test/app_sync_service_test.dart#L412) is omitted from the full merge. | P11 must retain its tombstone while showing only the active excursion. |
+| [Sea-day detach](../../test/sea_day_document_support_test.dart#L108) expects an active record after the sole unlink. | P07 must prove soft deletion or protected pending review, retained bytes, idempotency and continued active use when another owner exists. |
+| [Deleted excursion](../../test/app_sync_service_test.dart#L413) is omitted from the full merge. | P11 must retain its tombstone while showing only the active excursion. |
 | [Repeated unchanged sync](../../test/cruise_location_webdav_test.dart#L53) expects another PUT and new ETag. | P12–P14 must verify unchanged resources produce no overwrite or backup. Keep fresh-validator checks for real changes. |
-| [Sync stages](../../test/app_sync_service_test.dart#L33), [publication](../../test/app_sync_service_test.dart#L471) and [joined stores](../../test/app_sync_service_test.dart#L911) depend on legacy sequencing or ownership. | Preserve progress, complete indexes, shared input, durable completion, failure reporting and follow-up coverage with one coordinator and independent callers. |
-| [Local migration](../../test/cruise_location_migration_test.dart#L86), [baseline](../../test/app_sync_service_test.dart#L860) and [remote creation](../../test/cruise_location_webdav_test.dart#L114) assert legacy destinations. | Preserve legacy fixtures, one-time conversion, complete links, conditional creation and compatibility checks. Assert new committed destinations and unchanged legacy inputs where applicable. |
+| [Sync stages](../../test/app_sync_service_test.dart#L34), [publication](../../test/app_sync_service_test.dart#L472) and [joined stores](../../test/app_sync_service_test.dart#L924) depend on legacy sequencing or ownership. | Preserve progress, complete indexes, shared input, durable completion, failure reporting and follow-up coverage with one coordinator and independent callers. |
+| [Local migration](../../test/cruise_location_migration_test.dart#L86), [baseline](../../test/app_sync_service_test.dart#L873) and [remote creation](../../test/cruise_location_webdav_test.dart#L114) assert legacy destinations. | Preserve legacy fixtures, one-time conversion, complete links, conditional creation and compatibility checks. Assert new committed destinations and unchanged legacy inputs where applicable. |
 | [URL section](../../test/url_document_service_test.dart#L297) asserts exact manual reload counts. | Verify reactive snapshot visibility and correct owner without navigation reloads. |
 
 Write contract tests alongside new codecs, ownership, recovery, scheduling, transport, discovery and migration components. No artificial failing predecessor is required. Select tests by loss potential, changed boundaries and gaps in existing evidence. Parameterize equivalent inputs with identifiable cases and positive controls. Keep distinct failure mechanisms observable, including interruptions at every commit boundary. Compare committed state, visible projections, recovered state, pending work, transfers and acknowledgments independently where applicable. Test counts are historical evidence, never quotas.

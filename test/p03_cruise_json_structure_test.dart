@@ -207,9 +207,12 @@ void main() {
   final missing = _row()..remove('excursions');
   final wrong = _row()..['documentIds'] = 'doc';
   final badVersion = _wrapper([_row()])..['schemaVersion'] = null;
+  final duplicateVisit = legacyLocationPayload();
+  duplicateVisit['cruises'][0]['route'][1]['id'] = 'visit-1';
 
   group('local load and mutation', () {
     for (final sample in <String, Map<String, String>>{
+      'duplicate V3 visit ID': {_local: jsonEncode(duplicateVisit)},
       'missing V4 excursions': {_local: jsonEncode(_wrapper([missing]))},
       'explicit null version': {_local: jsonEncode(badVersion)},
       'mixed V3 document IDs': {_local: jsonEncode(damaged)},
@@ -263,6 +266,77 @@ void main() {
     }
   });
 
+  test('a cross-cruise upsert cannot replace a hidden index entry', () async {
+    final before = {_local: valid};
+    SharedPreferences.setMockInitialValues({...before});
+    final store = CruiseStore(
+      appSyncService: AppSyncService(settingsStore: _Settings(null)),
+    );
+    addTearDown(store.dispose);
+    await store.load();
+    var notifications = 0;
+    store.addListener(() => notifications++);
+    final other = _emptyCruise().copyWith(excursions: [
+      original.excursions.first.copyWith(id: 'hidden'),
+    ]);
+    var rejected = false;
+    try {
+      await store.upsertCruise(other);
+    } on FormatException {
+      rejected = true;
+    }
+    expect({
+      'rejected': rejected,
+      'changed keys': await _changedKeys(before),
+      'notifications': notifications,
+      'snapshot': store.cruises,
+      'hidden': store.getById<Excursion>('hidden'),
+      'original': store.getById<Excursion>('tour'),
+    }, {
+      'rejected': true,
+      'changed keys': [],
+      'notifications': 0,
+      'snapshot': [original],
+      'hidden': null,
+      'original': original.excursions.first,
+    });
+  });
+
+  test('a non-serializable price cannot replace the last valid snapshot', () async {
+    final before = {_local: valid};
+    SharedPreferences.setMockInitialValues({...before});
+    final store = CruiseStore(
+      appSyncService: AppSyncService(settingsStore: _Settings(null)),
+    );
+    addTearDown(store.dispose);
+    await store.load();
+    final tour = original.excursions.first;
+    final candidate = original.copyWith(excursions: [
+      tour.copyWith(price: double.infinity),
+      original.excursions.last,
+    ]);
+    await expectLater(store.replaceAll([candidate]), throwsFormatException);
+    expect(store.cruises, [original]);
+    expect(store.getById<Excursion>(tour.id), tour);
+    expect(await _changedKeys(before), isEmpty);
+  });
+
+  final invalidDeletion = cruiseCodecPayload();
+  invalidDeletion['cruises'][0]['excursions'][1]['deletedAtUtc'] = 'invalid';
+  final unknownMode = cruiseCodecPayload();
+  unknownMode['cruises'][0]['excursions'][0]['paymentPlan']['mode'] = 'other';
+  final duplicateTour = cruiseCodecPayload();
+  duplicateTour['cruises'][0]['excursions'][1]['id'] = 'tour';
+  for (final (source, name, input) in [
+    (_Source.local, 'unreadable deletion', invalidDeletion),
+    (_Source.baseline, 'unknown payment mode', unknownMode),
+    (_Source.remote, 'tour ID reused by a tombstone', duplicateTour),
+  ]) {
+    test('sync rejects ${source.name} $name', () => _rejectSync(
+      source, jsonEncode(input), original, isA<FormatException>(),
+    ));
+  }
+
   for (final source in _Source.values) {
     group('sync rejects ${source.name}', () {
       final format = isA<FormatException>();
@@ -288,6 +362,9 @@ void main() {
 }
 
 _Json _wrapper(List<Object?> rows) => {'schemaVersion': 4, 'cruises': rows};
+
+// Shared mutable V4 fixture for the codec and sync boundary tests.
+Map<String, dynamic> cruiseCodecPayload() => _wrapper([_row()]);
 
 String _encode(List<Cruise> cruises) => jsonEncode(cruiseStoragePayload(cruises));
 

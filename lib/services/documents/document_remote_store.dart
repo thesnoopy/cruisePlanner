@@ -54,66 +54,15 @@ class DocumentRemoteStore {
     if (rows is! List) {
       throw const FormatException('Missing or invalid remote document list.');
     }
-    final byId = DocumentRecord.decodeCollection(
-      rows,
-      validateRecord: _validateRemoteRecord,
-    );
+    final byId = DocumentRecord.decodeCollection(rows);
     final records = byId.values.toList()
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return List<DocumentRecord>.unmodifiable(records);
   }
 
-  void _validateRemoteRecord(Map<String, dynamic> row, DocumentRecord record) {
-    // Reject lossy model fallbacks while allowing records predating URL import.
-    if (row['kind'] != record.kind.jsonValue ||
-        (row.containsKey('origin') &&
-            row['origin'] != record.origin.jsonValue) ||
-        row['snapshotStatus'] != record.snapshotStatus?.jsonValue ||
-        (row['capturedAtUtc'] != null && record.capturedAtUtc == null)) {
-      throw const FormatException('Invalid remote document properties.');
-    }
-    for (final key in const ['sourceUrl', 'sourceDescription', 'sourceHost']) {
-      if (row[key] != null && row[key] is! String) {
-        throw const FormatException('Invalid remote document source.');
-      }
-    }
-    for (final key in const ['createdAt', 'updatedAt', 'capturedAtUtc']) {
-      final value = row[key];
-      if (value is String && !_validTimestampParts(value)) {
-        throw const FormatException('Invalid remote document timestamp.');
-      }
-    }
-  }
-
-  // DateTime.tryParse accepts overflow (e.g. February 31). Check the original
-  // components before time zone conversion, including compact ISO dates.
-  static final _timestampParts = RegExp(
-    r'^([+-]?\d{4,6})-?(\d\d)-?(\d\d)'
-    r'(?:[ T](\d\d)(?::?(\d\d)(?::?(\d\d)(?:[.,]\d+)?)?)?'
-    r'(?: ?(?:[zZ]|[+-](\d\d)(?::?(\d\d))?))?)?$',
-  );
-
-  bool _validTimestampParts(String value) {
-    final parts = _timestampParts.firstMatch(value);
-    if (parts == null) return false;
-    int part(int index) => int.parse(parts[index] ?? '0');
-    final date = DateTime.utc(part(1), part(2), part(3));
-    return date.year == part(1) &&
-        date.month == part(2) &&
-        date.day == part(3) &&
-        part(4) < 24 &&
-        part(5) < 60 &&
-        part(6) < 60 &&
-        part(7) < 24 &&
-        part(8) < 60;
-  }
-
   Future<void> writeDocuments(List<DocumentRecord> documents) async {
     // Validate and capture the same collection before any WebDAV mutation.
-    DocumentRecord.validateOriginalPaths(documents);
-    final payload = <String, dynamic>{
-      'records': documents.map((document) => document.toJson()).toList(),
-    };
+    final payload = DocumentRecord.storagePayload(documents);
     final data = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
 
     await ensureRemoteDirectoriesExist();

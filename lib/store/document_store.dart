@@ -141,11 +141,8 @@ class DocumentStore {
   }
 
   Future<void> _persistRecordMap(Map<String, DocumentRecord> records) async {
-    DocumentRecord.validateOriginalPaths(records.values);
+    final payload = DocumentRecord.storagePayload(records.values);
     final prefs = await SharedPreferences.getInstance();
-    final payload = <String, dynamic>{
-      'records': records.values.map((record) => record.toJson()).toList(),
-    };
     await prefs.setString(_storageKey, jsonEncode(payload));
   }
 }

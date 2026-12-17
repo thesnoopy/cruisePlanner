@@ -5,10 +5,14 @@ import 'package:uuid/uuid.dart';
 import '../models/cruise.dart';
 import '../models/cruise_location.dart';
 import '../models/excursion.dart';
+import '../models/excursions/cash_currency_preference.dart';
 import '../models/excursions/excursion_payment_method.dart';
+import '../models/excursions/excursion_payment_mode.dart';
+import '../models/excursions/excursion_payment_trigger.dart';
 import '../models/route/port_call_item.dart';
 import '../models/route/route_item.dart';
 import '../models/route/sea_day_item.dart';
+import '../models/sync_metadata.dart';
 import '../models/travel/base_travel.dart';
 import '../models/travel/cruise_check_in_item.dart';
 import '../models/travel/cruise_check_out_item.dart';
@@ -92,7 +96,8 @@ MigratedCruiseData decodeCruisePersistenceData(dynamic decoded) {
       nowUtc: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
-  validateCruiseLocations(cruises);
+  // Migration can introduce new location IDs into the shared store index.
+  validateCruiseSnapshot(cruises);
   return MigratedCruiseData(cruises, version < currentCruiseSchemaVersion);
 }
 
@@ -118,12 +123,44 @@ const _travelTypes = {
   'cruisecheckin', 'cruisecheckout',
 };
 final _locationTypes = CruiseLocationType.values.asNameMap();
+final _paymentModes = ExcursionPaymentMode.values.asNameMap();
+final _paymentTriggers =
+    ExcursionPaymentTrigger.values.map(excursionPaymentTriggerToString).toSet();
+final _cashPreferences =
+    CashCurrencyPreference.values.map(cashCurrencyPreferenceToString).toSet();
 final _paymentMethods =
     ExcursionPaymentMethod.values.map(excursionPaymentMethodToString).toSet();
+
+void _claimId(Set<String> ids, String id) {
+  // Match exact lookup keys, including case and historical non-UUID IDs.
+  if (id.trim().isEmpty || !ids.add(id)) {
+    throw const FormatException('Blank or duplicate entity ID');
+  }
+}
+
+void _validateDates(Map<String, dynamic> row, List<String> fields) {
+  for (final field in fields) {
+    final value = row[field];
+    if (value != null &&
+        (value is! String || tryParsePersistedDateTime(value) == null)) {
+      throw FormatException('Invalid date for $field');
+    }
+  }
+}
 
 void _validateCruiseStructure(List<dynamic> rows, int version) {
   // V1–V3 may omit child collections. An explicit null is never a list.
   final legacy = version < 4;
+  final ids = <String>{};
+
+  Map<String, dynamic> entity(Object? raw, String name, List<String> fields) {
+    final row = _requireObject(raw, name, fields);
+    _claimId(ids, row['id'] as String);
+    // Migration uses deletion times before the strict sync timestamp reader.
+    if (legacy) readNullableUtcDateTime(row, 'deletedAtUtc');
+    return row;
+  }
+
   List<dynamic> collection(Map<String, dynamic> owner, String key) {
     if (legacy && !owner.containsKey(key)) {
       return const [];
@@ -144,23 +181,26 @@ void _validateCruiseStructure(List<dynamic> rows, int version) {
   }
 
   for (final row in rows) {
-    final cruise = _requireObject(row, 'cruise', const ['id', 'title']);
+    final cruise = entity(row, 'cruise', const ['id', 'title']);
     _requireObject(cruise['ship'], 'ship', const ['name']);
-    _requireObject(cruise['period'], 'period', const ['start', 'end']);
+    const bounds = ['start', 'end'];
+    _validateDates(_requireObject(cruise['period'], 'period', bounds), bounds);
     validateDocumentIds(cruise);
 
     for (final raw in collection(cruise, 'locations')) {
-      final location = _requireObject(raw, 'location', const ['id', 'name']);
+      final location = entity(raw, 'location', const ['id', 'name']);
       if (!_locationTypes.containsKey(location['type'])) {
         throw const FormatException('Invalid location type');
       }
     }
     for (final raw in collection(cruise, 'route')) {
-      final item = _requireObject(raw, 'route item', const ['id', 'date']);
+      final item = entity(raw, 'route item', const ['id', 'date']);
+      _validateDates(item, const ['date']);
       if (item['type'] != 'port' && item['type'] != 'sea') {
         throw const FormatException('Invalid route item type');
       }
       if (item['type'] == 'port') {
+        _validateDates(item, const ['arrival', 'departure', 'allAboard']);
         final locationId = item['locationId'];
         if ((!legacy || locationId != null) && locationId is! String) {
           throw const FormatException('Expected a string for port.locationId');
@@ -172,7 +212,8 @@ void _validateCruiseStructure(List<dynamic> rows, int version) {
       validateDocumentIds(item);
     }
     for (final raw in collection(cruise, 'travel')) {
-      final item = _requireObject(raw, 'travel item', const ['id', 'start']);
+      final item = entity(raw, 'travel item', const ['id', 'start']);
+      _validateDates(item, const ['start', 'end']);
       if (!_travelTypes.contains(item['type'])) {
         throw const FormatException('Invalid travel item type');
       }
@@ -182,21 +223,46 @@ void _validateCruiseStructure(List<dynamic> rows, int version) {
       validateDocumentIds(item);
     }
     for (final raw in collection(cruise, 'excursions')) {
-      final excursion = _requireObject(
+      final excursion = entity(
         raw, 'excursion', const ['id', 'title', 'date'],
       );
+      _validateDates(excursion, const ['date']);
+      if (excursion['locationId'] is! String?) {
+        throw const FormatException('Invalid excursion location reference');
+      }
       if (legacy && excursion['port'] is! String?) {
         throw const FormatException('Invalid legacy excursion port');
       }
       validateDocumentIds(excursion);
+      final stopIds = <String>{};
       for (final stop in collection(excursion, 'stops')) {
-        _requireObject(stop, 'stop', const ['id', 'name']);
+        final entry = _requireObject(stop, 'stop', const ['id', 'name']);
+        _claimId(stopIds, entry['id'] as String);
+        if (entry.containsKey('visited') && entry['visited'] is! bool) {
+          throw const FormatException('Invalid stop visit flag');
+        }
       }
       final plan = excursion['paymentPlan'];
       if (plan == null) continue;
       final paymentPlan = _requireObject(plan, 'paymentPlan');
+      if ((!legacy || paymentPlan.containsKey('mode')) &&
+          !_paymentModes.containsKey(paymentPlan['mode'])) {
+        throw const FormatException('Invalid payment mode');
+      }
       for (final entry in collection(paymentPlan, 'parts')) {
         final part = _requireObject(entry, 'payment part');
+        if ((!legacy || part.containsKey('trigger')) &&
+            !_paymentTriggers.contains(part['trigger'])) {
+          throw const FormatException('Invalid payment trigger');
+        }
+        final preference = part['cashCurrencyPreference'];
+        if (preference != null && !_cashPreferences.contains(preference)) {
+          throw const FormatException('Invalid cash currency preference');
+        }
+        if ((!legacy || part.containsKey('isPaid')) && part['isPaid'] is! bool) {
+          throw const FormatException('Invalid payment status');
+        }
+        _validateDates(part, const ['dueDate', 'paidOn']);
         if (part['amount'] is! num) {
           throw const FormatException('Expected a number for payment part amount');
         }
@@ -211,7 +277,7 @@ void _validateCruiseStructure(List<dynamic> rows, int version) {
 }
 
 Map<String, dynamic> cruiseStoragePayload(List<Cruise> cruises) {
-  validateCruiseLocations(cruises);
+  validateCruiseSnapshot(cruises);
   return {
     'schemaVersion': currentCruiseSchemaVersion,
     'cruises': cruises.map((c) => c.toMap()).toList(growable: false),
@@ -289,6 +355,38 @@ void _migrateLocationsV3ToV4(Map<String, dynamic> cruise) {
   cruise['locations'] = locations;
 }
 
+/// Validate a complete candidate before indexing, merging or writing it.
+void validateCruiseSnapshot(Iterable<Cruise> cruises) {
+  final ids = <String>{};
+  for (final cruise in cruises) {
+    _claimId(ids, cruise.id);
+    for (final location in cruise.locations) {
+      _claimId(ids, location.id);
+    }
+    for (final item in cruise.route) {
+      _claimId(ids, item.id);
+    }
+    for (final item in cruise.travel) {
+      _claimId(ids, item.id);
+      if (item.price?.isFinite == false) {
+        throw const FormatException('Invalid travel price');
+      }
+    }
+    for (final excursion in cruise.excursions) {
+      _claimId(ids, excursion.id);
+      final stopIds = <String>{};
+      for (final stop in excursion.stops) {
+        _claimId(stopIds, stop.id);
+      }
+      if (excursion.price?.isFinite == false ||
+          excursion.paymentPlan?.parts.any((p) => !p.amount.isFinite) == true) {
+        throw const FormatException('Invalid excursion price or payment');
+      }
+    }
+  }
+  validateCruiseLocations(cruises);
+}
+
 void validateCruiseLocations(Iterable<Cruise> cruises) {
   for (final cruise in cruises) {
     final byId = {for (final location in cruise.locations) location.id: location};
@@ -301,7 +399,7 @@ void validateCruiseLocations(Iterable<Cruise> cruises) {
       if (location == null ||
           (cruise.deletedAtUtc == null && deletedAtUtc == null &&
               location.deletedAtUtc != null)) {
-        throw FormatException('Invalid location reference: $id');
+        throw const FormatException('Invalid location reference');
       }
     }
     for (final item in cruise.route.whereType<PortCallItem>()) {

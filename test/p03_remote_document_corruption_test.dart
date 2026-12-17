@@ -300,6 +300,89 @@ void main() {
     );
   });
 
+  group('P03 document metadata integrity', () {
+    Future<void> checkLocalSave(
+      String original,
+      Future<void> Function(DocumentStore) save,
+    ) async {
+      SharedPreferences.setMockInitialValues({_key: original});
+      final prefs = await SharedPreferences.getInstance();
+      var rejected = false;
+      try {
+        await save(DocumentStore());
+      } on FormatException {
+        rejected = true;
+      }
+      await prefs.reload();
+      expect({
+        'rejected': rejected,
+        'metadata intact': prefs.getString(_key) == original,
+      }, {'rejected': true, 'metadata intact': true});
+    }
+
+    final link = _peer.copyWith(
+      origin: DocumentOrigin.urlImport,
+      sourceUrl: _sourceUrl,
+      snapshotStatus: DocumentSnapshotStatus.linkOnly,
+    );
+    for (final (field, value) in <(String, Object?)>[
+      ('kind', 'unsupported'),
+      ('origin', 'unsupported'),
+      ('snapshotStatus', 'unsupported'),
+      ('sourceUrl', false),
+      ('sourceDescription', 42),
+      ('capturedAtUtc', 'invalid'),
+      ('updatedAt', '2025-02-29T12:00:00Z'),
+      ('contentHash', 'abcdef'),
+    ]) {
+      test('invalid local $field blocks an unrelated save', () async {
+        final original = _payload([
+          _incoming.toJson(),
+          {...link.toJson(), 'deleted': true, field: value},
+        ]);
+        await checkLocalSave(original, (store) => store.saveDocument(_upload));
+      });
+    }
+
+    final invalidHash = 'g${_peer.contentHash.substring(1)}';
+    _blocked(
+      'a non-hex SHA-256 cannot authorize a transfer',
+      _payload([_peer.copyWith(contentHash: invalidHash).toJson()]),
+    );
+    _blocked(
+      'a link-only record requires its source URL',
+      _payload([link.copyWith(clearSourceUrl: true).toJson()]),
+    );
+
+    for (final (name, record) in [
+      ('negative size', _incoming.copyWith(byteSize: -1)),
+      ('invalid hash', _incoming.copyWith(contentHash: invalidHash)),
+      ('empty title', _incoming.copyWith(title: ' ')),
+      ('unsupported URL scheme', link.copyWith(sourceUrl: 'file:///local')),
+    ]) {
+      test('local batch rejects $name before replacing metadata', () async {
+        final original = _payload([_upload.toJson()]);
+        await checkLocalSave(
+          original,
+          (store) => store.saveDocuments([_upload.copyWith(title: 'Edited'), record]),
+        );
+      });
+    }
+
+    _scenario(
+      'a remote write rejects an invalid size before directory creation',
+      _payload([row]),
+      (env) async {
+        final store = DocumentRemoteStore(env.dav.settings);
+        await expectLater(
+          store.writeDocuments([_peer, _incoming.copyWith(byteSize: -1)]),
+          throwsFormatException,
+        );
+        await env.expectPreserved(false);
+      },
+    );
+  });
+
   group('TB-003 Stage B - presence and transport boundaries', () {
     for (final description in ['error 404', 'route does not exist']) {
       _blocked(

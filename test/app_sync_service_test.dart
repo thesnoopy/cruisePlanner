@@ -23,6 +23,7 @@ import 'package:cruiseplanner/sync/app_sync_service.dart';
 import 'package:cruiseplanner/sync/cruise_persistence_migration.dart';
 import 'package:cruiseplanner/sync/cruise_sync_service.dart';
 import 'package:cruiseplanner/sync/webdav_sync.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -475,12 +476,24 @@ void main() {
           id: 'cruise-2',
           title: 'Remote Cruise B',
           documentIds: const <String>['doc-b'],
-          excursions: <Excursion>[_excursion('Remote excursion', 'Port B')],
+          locations: [
+            for (final location in cruiseA.locations)
+              CruiseLocation(
+                id: 'cruise-2-${location.id}',
+                name: location.name,
+                type: location.type,
+              ),
+          ],
+          excursions: <Excursion>[
+            _excursion('Remote excursion', 'Port B').copyWith(
+              locationId: 'cruise-2-Port B',
+            ),
+          ],
           route: <PortCallItem>[
             PortCallItem(
               id: 'port-b',
               date: DateTime.utc(2026, 1, 2),
-              locationId: 'Port B',
+              locationId: 'cruise-2-Port B',
             ),
           ],
           travel: <HotelItem>[
@@ -1156,7 +1169,7 @@ DocumentRecord _document(String id) {
     fileExtension: 'pdf',
     localRelativePath: 'documents/$id/original.pdf',
     byteSize: 1024,
-    contentHash: id,
+    contentHash: sha256.convert(utf8.encode(id)).toString(),
     createdAt: timestamp,
     updatedAt: timestamp,
     deleted: false,

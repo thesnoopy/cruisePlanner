@@ -12,6 +12,7 @@ import 'package:cruiseplanner/screens/route/sea_day_detail_screen.dart';
 import 'package:cruiseplanner/services/documents/document_attachment_service.dart';
 import 'package:cruiseplanner/store/cruise_store.dart';
 import 'package:cruiseplanner/store/document_store.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -216,7 +217,7 @@ DocumentRecord _sampleDocument({
     fileExtension: 'pdf',
     localRelativePath: 'documents/doc-1/original.pdf',
     byteSize: 1024,
-    contentHash: 'hash-1',
+    contentHash: sha256.convert(utf8.encode('doc-1')).toString(),
     createdAt: timestamp,
     updatedAt: timestamp,
     deleted: false,

@@ -605,8 +605,8 @@ class CruiseStore extends ChangeNotifier {
     bool shouldNotifyListeners = true,
     bool shouldScheduleAutoSync = true,
   }) async {
-    validateCruiseLocations([cruise]);
     if (!isLoaded) {
+      validateCruiseSnapshot([cruise]);
       await _loadForMutation();
     }
     final i = _cruises.indexWhere((c) => c.id == cruise.id);
@@ -634,7 +634,9 @@ class CruiseStore extends ChangeNotifier {
     bool shouldNotifyListeners = true,
     bool shouldScheduleAutoSync = true,
   }) async {
-    _cruises = List<Cruise>.unmodifiable(cruises);
+    final next = List<Cruise>.unmodifiable(cruises);
+    validateCruiseSnapshot(next);
+    _cruises = next;
     _rebuildIndex();
     await _persist();
 
@@ -666,8 +668,8 @@ class CruiseStore extends ChangeNotifier {
   }
 
   Future<void> replaceAll(List<Cruise> cruises) async {
-    validateCruiseLocations(cruises);
     if (!isLoaded) {
+      validateCruiseSnapshot(cruises);
       await _loadForMutation();
     }
     await _replaceCruises(cruises);

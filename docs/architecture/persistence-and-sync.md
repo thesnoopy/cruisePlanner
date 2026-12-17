@@ -22,11 +22,17 @@ Current behavior is described from source inspection. The [P03.4](implementation
 
 ### Cruise JSON structure and schema
 
-[Since P03.7](implementation-plan.md#cruise-json-validation), local preferences, sync baselines and WebDAV downloads use [decodeCruisePersistenceData](../../lib/sync/cruise_persistence_migration.dart#L45). It checks the version first, then [validates every row](../../lib/sync/cruise_persistence_migration.dart#L124) on a detached JSON copy before migration or model decoding. One invalid entry rejects the whole input, including when the entry is a tombstone.
+[Since P03.7](implementation-plan.md#cruise-json-validation), local preferences, sync baselines and WebDAV downloads use [decodeCruisePersistenceData](../../lib/sync/cruise_persistence_migration.dart#L49). It checks the version first, then [validates every row](../../lib/sync/cruise_persistence_migration.dart#L151) on a detached JSON copy before migration or model decoding. One invalid entry rejects the whole input, including when the entry is a tombstone.
 
 - A wrapper requires a `cruises` list. An omitted `schemaVersion` means v1. Explicit null, non-integer and non-positive versions fail. Versions above 4 retain the dedicated newer-schema error. General bare lists use v1. [Bare baselines](#cruise-preference-and-baseline-presence) retain their key-specific interpretation. Only the legacy repository adapts single-cruise and ID-keyed maps.
-- V4 requires `excursions`, `travel`, `route`, `locations` and `documentIds` on each cruise. Excursions require `stops`. A non-null payment plan requires `parts`, and each part requires `paymentMethods` with supported values. All five owner types require `documentIds` containing only nonblank strings.
+- V4 requires `excursions`, `travel`, `route`, `locations` and `documentIds` on each cruise. Excursions require `stops`. A non-null payment plan requires `mode` and `parts`. Each part requires a supported `trigger`, numeric `amount`, boolean `isPaid` and supported `paymentMethods`. All five owner types require `documentIds` containing only nonblank strings.
 - V1–V3 may omit child lists. In every supported version, explicit empty lists are valid, including an empty root collection. Explicit null, wrong collection types and malformed entries fail before permissive model normalization. Checks include required object shapes and supported route, travel and location types.
+- V1–V3 may omit payment mode, trigger or paid status. Supplied nulls and unknown values for those fields fail. Cash currency preference, due date and payment date remain nullable. A supplied preference must be supported. A recorded payment date survives independently of the flag.
+- [Timestamp checks](../../lib/models/sync_metadata.dart) reject calendar, time and offset overflow before normalization. Compact dates, valid offsets and microsecond precision remain supported. Extra fractional digits must be zero. Omitted or null sync times retain their existing semantics. Invalid deletion times cannot become active records.
+
+The [shared index](../../lib/store/cruise_store.dart#L651) requires nonblank, unique IDs across all cruises, locations, excursions, travel and route items in one snapshot, including tombstones. Comparisons use exact IDs. Stops are scoped to one excursion. Multiple owners may share a document ID, including one unresolved outside the payload.
+
+Raw IDs are checked before migration. [Candidate validation](../../lib/sync/cruise_persistence_migration.dart#L359) covers generated location IDs, location references and finite prices and payment amounts. It runs before store replacement and serialization. Each merge input is checked separately before indexing, then the combined result is checked before use. Matching IDs across snapshots remain valid.
 
 A rejected input cannot supply a migration write, merge, backup, upload or successful sync acknowledgment. [WebDavSync.downloadCruises](../../lib/sync/webdav_sync.dart#L69) clears previous upload permission, ETag and bytes before each read. A failed reread leaves uploads blocked. Confirmed absence retains the conditional creation path.
 
@@ -51,9 +57,9 @@ The store publishes the list and rebuilds its index after decoding and any requi
 
 ## Existing implementation: sync sequence and publication
 
-1. [CruiseStore._performAppSync()](../../lib/store/cruise_store.dart#L694) refreshes the SharedPreferences cache and validates local data before capturing the input, even for an already loaded store.
+1. [CruiseStore._performAppSync()](../../lib/store/cruise_store.dart#L696) refreshes the SharedPreferences cache and validates local data before capturing the input, even for an already loaded store.
 2. [AppSyncService](../../lib/sync/app_sync_service.dart) loads settings; missing/incomplete settings produce a skipped result. It coalesces callers through static `_inFlightSync` and preserves `localCruisesAtSyncStart` in applicable results.
-3. `CruiseSyncService.sync()` loads baseline and remote data, merges, uploads, then saves the baseline.
+3. `CruiseSyncService.sync()` validates the local candidate, loads baseline and remote data, merges, uploads, then saves the baseline.
 4. [AppSyncService](../../lib/sync/app_sync_service.dart#L164) runs document sync after cruise sync, using the parent of the configured cruise JSON path as the document remote base. A document analysis or action failure propagates through the app result alongside any completed cruise work.
 5. On a returned merged result, the store reloads local persistence, calls `CruiseSyncService.reconcileLocalChanges(syncInput, currentLocal, synced)`, rebuilds its index, persists, and publishes state/terminal progress. The reconciliation reuses the three-way merge.
 6. If reconciliation leaves local changes beyond the uploaded result, the store schedules a follow-up sync. Document failures represented by a returned document result can coexist with a successful cruise result; this is not an all-or-nothing transaction across subsystems.
@@ -62,7 +68,7 @@ The one-second debounce in `_scheduleAutoSync()`, Home's launch/resume path, and
 
 ### Document metadata and partial completion
 
-[Local and remote document readers](documents.md#remote-metadata-validation) validate the complete record collection with [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L177). P03.4 adds remote field checks and separates a structured HTTP 404 from an existing empty list and a failed GET. Reconciliation preserves presence alongside the records. A read failure cannot initialize a new collection.
+[Local and remote document readers](documents.md#remote-metadata-validation) validate the complete record collection with [DocumentRecord.decodeCollection](../../lib/models/documents/document_record.dart#L229). The remote reader separates a structured HTTP 404 from an existing empty list and a failed GET. Reconciliation preserves presence alongside the records. A read failure cannot initialize a new collection.
 
 [Required rereads](documents.md#execution-after-a-metadata-reread) guard file uploads and remote soft-delete propagation. An invalidated plan blocks dependent actions. The executor retains confirmed earlier actions in the result. A failed GET and a lost acknowledgment after a PUT have different consequences. The latter can leave the server's committed state uncertain and remains open under [TB-018](../technical-backlog.md#tb-018-document-scheduling-and-cross-resource-sync-recovery).
 
@@ -104,7 +110,7 @@ Preserve compatibility, deterministic migration, reference integrity, serializat
 
 ## Known deviations
 
-Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership and schema. [P03.2](implementation-plan.md#tb-007-validation) restored `deckname` equality. [Document metadata writes](../../lib/services/documents/document_remote_store.dart#L125) remain unconditional and lack the cruise backup and conflict checks. A concurrent writer can still intervene after a successful reread. Recoverable cross-store persistence and migration remain pending.
+Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership and schema. [P03.2](implementation-plan.md#tb-007-validation) restored `deckname` equality. [Document metadata writes](../../lib/services/documents/document_remote_store.dart#L63) remain unconditional and lack the cruise backup and conflict checks. A concurrent writer can still intervene after a successful reread. Recoverable cross-store persistence and migration remain pending.
 
 ## Unverified risks and future recommendations
 

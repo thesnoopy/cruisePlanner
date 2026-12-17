@@ -53,6 +53,7 @@ class CruiseSyncService {
   }
 
   Future<List<Cruise>> sync(List<Cruise> local) async {
+    validateCruiseSnapshot(local);
     final base = await _loadBaseline();
     final remote = await webDav.downloadCruises();
 
@@ -103,12 +104,15 @@ class CruiseSyncService {
       }
     }
 
-    validateCruiseLocations(result);
+    validateCruiseSnapshot(result);
     return List<Cruise>.unmodifiable(result);
   }
 
-  static Map<String, Cruise> _byId(List<Cruise> list) =>
-      {for (final cruise in list) cruise.id: cruise};
+  static Map<String, Cruise> _byId(List<Cruise> list) {
+    // Each input has its own identity scope, including during reconciliation.
+    validateCruiseSnapshot(list);
+    return {for (final cruise in list) cruise.id: cruise};
+  }
 
   static List<String> _orderedCruiseIds(
     List<Cruise> baseList,
