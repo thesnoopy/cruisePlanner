@@ -32,6 +32,8 @@ class _IndexRef {
   const _IndexRef(this.cruiseId, this.type);
 }
 
+enum _LoadState { initial, loaded, failed }
+
 class _StoredCruisesData {
   final List<Cruise> cruises;
   final bool needsMigration;
@@ -60,13 +62,13 @@ class CruiseStore extends ChangeNotifier {
   final Map<String, _IndexRef> _index = {};
 
   List<Cruise> _cruises = const [];
-  bool _loaded = false;
+  _LoadState _loadState = _LoadState.initial;
   bool _isDisposed = false;
   Timer? _autoSyncTimer;
   Future<AppSyncResult>? _inFlightAppSync;
   AppSyncProgress? _appSyncProgress;
 
-  bool get isLoaded => _loaded;
+  bool get isLoaded => _loadState == _LoadState.loaded;
   List<Cruise> get cruises => _cruises;
   AppSyncProgress? get appSyncProgress => _appSyncProgress;
   List<Cruise> get activeCruises => List<Cruise>.unmodifiable(
@@ -110,7 +112,7 @@ class CruiseStore extends ChangeNotifier {
   }
 
   Future<AppSyncResult> runAppSync() async {
-    if (!_loaded) {
+    if (!isLoaded) {
       await load();
     }
 
@@ -119,40 +121,63 @@ class CruiseStore extends ChangeNotifier {
 
   Future<void> load() => _load();
 
-  Future<void> _load({bool shouldNotifyListeners = true}) async {
-    final prefs = await SharedPreferences.getInstance();
-    final v3JsonStr = prefs.getString(_spKeyV3);
-    if (v3JsonStr != null && v3JsonStr.trim().isNotEmpty) {
-      final stored = _decodeStoredCruises(v3JsonStr);
-      _cruises = List.unmodifiable(stored.cruises);
-      if (stored.needsMigration) {
-        await _persist();
+  Future<void> _load({
+    bool shouldNotifyListeners = true,
+    bool refreshPreferences = false,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (refreshPreferences) {
+        await prefs.reload();
       }
-    } else {
-      final legacyJsonStr = prefs.getString(_legacySpKey);
-      if (legacyJsonStr == null || legacyJsonStr.trim().isEmpty) {
-        _cruises = const [];
-      } else {
-        final stored = _decodeStoredCruises(legacyJsonStr);
-        final normalizedCruises = normalizeCruisePersistenceData(
-          stored.cruises,
-          nowUtc: _nowUtc(),
+      final legacy = !prefs.containsKey(_spKeyV3);
+      final key = legacy ? _legacySpKey : _spKeyV3;
+      List<Cruise> next = const [];
+      if (prefs.containsKey(key)) {
+        final raw = prefs.get(key);
+        if (raw is! String || raw.trim().isEmpty) {
+          throw const FormatException('Invalid local cruise preference.');
+        }
+        final stored = _decodeStoredCruises(raw);
+        next = List<Cruise>.unmodifiable(
+          legacy
+              ? normalizeCruisePersistenceData(stored.cruises, nowUtc: _nowUtc())
+              : stored.cruises,
         );
-        _cruises = List.unmodifiable(normalizedCruises);
-        await _persist();
+        if (legacy || stored.needsMigration) {
+          if (!await _writeCruises(prefs, next)) {
+            throw StateError('Could not persist migrated cruise data.');
+          }
+        }
       }
+      _cruises = next;
+      _rebuildIndex();
+      _loadState = _LoadState.loaded;
+    } catch (_) {
+      // Keep the last readable snapshot and index, but revoke write access.
+      _loadState = _LoadState.failed;
+      rethrow;
     }
-    _rebuildIndex();
-    _loaded = true;
     if (shouldNotifyListeners) {
       notifyListeners();
     }
   }
 
+  Future<void> _loadForMutation({bool shouldNotifyListeners = false}) {
+    if (_loadState == _LoadState.failed) {
+      throw StateError('Reload cruise data successfully before editing.');
+    }
+    return _load(shouldNotifyListeners: shouldNotifyListeners);
+  }
+
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
-    final payload = jsonEncode(_buildStoragePayload(_cruises));
-    await prefs.setString(_spKeyV3, payload);
+    await _writeCruises(prefs, _cruises);
+  }
+
+  Future<bool> _writeCruises(SharedPreferences prefs, List<Cruise> cruises) {
+    final payload = jsonEncode(_buildStoragePayload(cruises));
+    return prefs.setString(_spKeyV3, payload);
   }
 
   _StoredCruisesData _decodeStoredCruises(String jsonStr) {
@@ -372,8 +397,8 @@ class CruiseStore extends ChangeNotifier {
     String stopId,
     bool visited,
   ) async {
-    if (!_loaded) {
-      await load();
+    if (!isLoaded) {
+      await _loadForMutation(shouldNotifyListeners: true);
     }
 
     final cruise = _getStoredCruise(cruiseId);
@@ -581,6 +606,9 @@ class CruiseStore extends ChangeNotifier {
     bool shouldScheduleAutoSync = true,
   }) async {
     validateCruiseLocations([cruise]);
+    if (!isLoaded) {
+      await _loadForMutation();
+    }
     final i = _cruises.indexWhere((c) => c.id == cruise.id);
     if (i >= 0) {
       await _replaceCruises([
@@ -639,11 +667,10 @@ class CruiseStore extends ChangeNotifier {
 
   Future<void> replaceAll(List<Cruise> cruises) async {
     validateCruiseLocations(cruises);
-    _cruises = List.unmodifiable(cruises);
-    _rebuildIndex();
-    await _persist();
-    notifyListeners();
-    _scheduleAutoSync();
+    if (!isLoaded) {
+      await _loadForMutation();
+    }
+    await _replaceCruises(cruises);
   }
 
   Future<AppSyncResult> _runAppSync() async {
@@ -667,8 +694,9 @@ class CruiseStore extends ChangeNotifier {
   Future<AppSyncResult> _performAppSync() async {
     AppSyncProgress? terminalProgress;
     try {
-      // Other screens and attachment services use their own store instances.
-      await _load(shouldNotifyListeners: false);
+      // Refresh the shared preferences cache before taking the sync snapshot,
+      // even when this store already has a valid in-memory cruise list.
+      await _load(shouldNotifyListeners: false, refreshPreferences: true);
       final syncInput = _cruises;
       final result = await _appSyncService.sync(
         localCruises: syncInput,

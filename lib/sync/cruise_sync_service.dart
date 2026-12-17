@@ -25,17 +25,18 @@ class CruiseSyncService {
 
   Future<List<Cruise>> _loadBaseline() async {
     final prefs = await SharedPreferences.getInstance();
-    final v3JsonStr = prefs.getString(_baselineKeyV3);
-    if (v3JsonStr != null && v3JsonStr.trim().isNotEmpty) {
-      return _decodeBaseline(v3JsonStr);
-    }
-
-    final legacyJsonStr = prefs.getString(_legacyBaselineKey);
-    if (legacyJsonStr == null || legacyJsonStr.trim().isEmpty) {
+    final legacy = !prefs.containsKey(_baselineKeyV3);
+    final key = legacy ? _legacyBaselineKey : _baselineKeyV3;
+    if (!prefs.containsKey(key)) {
       return const <Cruise>[];
     }
 
-    return _decodeBaseline(legacyJsonStr, legacyVersion: 1);
+    final raw = prefs.get(key);
+    if (raw is! String || raw.trim().isEmpty) {
+      throw const FormatException('Invalid cruise sync baseline preference.');
+    }
+    // Historical bare lists use the schema associated with their key.
+    return _decodeBaseline(raw, legacyVersion: legacy ? 1 : 3);
   }
 
   Future<void> _saveBaseline(List<Cruise> cruises) async {
@@ -44,7 +45,7 @@ class CruiseSyncService {
     await prefs.setString(_baselineKeyV3, jsonStr);
   }
 
-  List<Cruise> _decodeBaseline(String jsonStr, {int legacyVersion = 3}) {
+  List<Cruise> _decodeBaseline(String jsonStr, {required int legacyVersion}) {
     final decoded = jsonDecode(jsonStr);
     return decodeCruisePersistenceData(decoded is List
         ? {'schemaVersion': legacyVersion, 'cruises': decoded}
