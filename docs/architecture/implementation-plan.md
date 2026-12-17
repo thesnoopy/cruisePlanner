@@ -10,7 +10,7 @@ The product owner approved these directions for the initial architecture release
 
 | Area | Binding decision | Evidence due |
 | --- | --- | --- |
-| Local state | Immutable generations, one shared commit pointer and recoverable transaction intent. Safely retain and reclaim obsolete generations independently of document deletion. | P04–P05 recovery tests and platform-specific durability proof before activation in P10 |
+| Local state | Immutable generations, one shared commit pointer and recoverable transaction intent. Safely retain and reclaim obsolete generations independently of document deletion. | P04–P05 recovery tests and platform-specific durability proof after P18 implementation, before activating the P10 cutover |
 | Editing | Preserve unrelated concurrent changes. Require explicit user choice on same-field draft conflicts. Preserve existing immediate creation and cancellation behavior. | P06 and P10 command and editor tests |
 | Reconciliation | Protect conflicting versions without a reliable baseline. Keep cruise tombstones until explicitly approved otherwise. Reconcile remote configuration changes explicitly. | P08, P11 and P15 |
 | Document lifecycle | Order and identify decisions, retain permanent history and prohibit physical deletion when the confirmed date is unknown. Irreversible cleanup stays disabled throughout the initial release. | P01–P02 containment, P07 lifecycle, P18 release proof |
@@ -20,9 +20,26 @@ The product owner approved these directions for the initial architecture release
 
 **Scope exclusion.** The historical `feature/document-assistant` branch was experimental. Do not preserve its APIs, add adapters, plan a merge or integration, change branches or make it a release dependency. Preserve the existing production import, attachment, URL, PDF and native share flows. [PB-001 and PB-002](../product-backlog.md) remain deferred. Technical restoration and stable document identity remain required. TB-006 and TB-015 are separate native work unless a demonstrated dependency requires new authorization.
 
+## Implementation packages
+
+The accepted baseline is **P03.7 Completed**. The [maintainer's 517 passing tests](validation.md#cruise-json-structure-and-schema) apply to that revision. P03 remains open. A–H group the remaining work for authorization and review. All are pending. A package can cover multiple phases in one task with relevant tests and documentation. No package or follow-on work starts without explicit authorization.
+
+| Package | Phases and shared outcome | Integration checks when compilable |
+| --- | --- | --- |
+| A | Remaining P03 including P03.8. [Shared model and codec contracts](#remaining-p03-work) for migration and sync. | Rejection without side effects and supported legacy round-trips. |
+| B | P04–P05. Build recoverable local commits before converting preferences. | Interrupt and resume migration and recovery at every commit boundary. |
+| C | P06–P07. Apply targeted commands and document lifecycle decisions to the same full state. | Concurrent edits, final unlink, import and assignment replay. |
+| D | P08. Make scheduling and acknowledgments durable on P04. | Delayed fake IO, restart and intervening edits. |
+| E | P09–P10. Wire shared authorities and reactive consumers together after B, C and D. Prepare exclusive local cutover. | Ownership, publication, drafts and payment interactions. |
+| F | P11–P12. Reconcile against current state before conditional WebDAV writes and verified backups. | Both TB-001 patterns, conflicts, races and uncertain responses. |
+| G | P13–P15. Build adaptive compression, transfer integrity and discovery on P12. Publication requires both. | Bounded transfers, incomplete discovery, reservations and failure recovery. |
+| H | P16–P18. Implement migration and isolated rehearsal, prepare safe retirement and the release candidate. | Rehearse cutover and recovery, check writer reachability and prepare final acceptance. |
+
+D can build on P04 independently of C. P13 and P14 share P12 as their prerequisite. P10 supplies integrated interfaces to P11 without activating them on real data. P16 supplies the isolated migration and recovery rehearsal for P17. The [activation rules](#activation-and-retirement) govern any retirement still awaiting proof.
+
 ## Phase tracking
 
-Each row identifies a bounded review unit. Dependencies refer to the required outputs of earlier phases. P01 is the first Stage A batch. The [regression gates](#regression-gates) also apply at the first correction of each later defect, regardless of the listed dependencies. Record evidence against the actual revision before advancing status.
+Keep the phase IDs, prerequisites and acceptance criteria below. Dependencies require the earlier implementation outputs for integration. Explicit evidence gates still control corrections, activation, retirement and release. Preserve completed historical decisions. For new work mark **Implemented** when scoped code, tests, relevant documentation and static checks are complete. Record pending checks and link the [validation record](validation.md#intermediate-and-release-validation). Reserve **Completed** for reviewed acceptance against all applicable criteria. P18 implementation ends with release preparation. Runtime acceptance follows, and even successful acceptance grants no deployment authority.
 
 | ID | Scope and related findings | Depends on | Status | Acceptance criteria |
 | --- | --- | --- | --- | --- |
@@ -37,7 +54,7 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P03.5 | TB-019, TB-003 document identity and original path integrity | P02 | Completed | [Stage C accepted](#document-path-validation) the shared logical path contract for local and remote reads and writes. The [physical collision gate](target-architecture.md#physical-document-path-collisions) remains open. |
 | P03.6 | TB-001, TB-003, TB-005 cruise preference and baseline presence | P02 | Completed | [Stage C accepted](#cruise-preference-validation) strict key selection, write blocking after failed loads and validation before sync. |
 | P03.7 | TB-001, TB-003 cruise JSON structure and schema validation | P03.6 | Completed | [Stage C accepted](#cruise-json-validation) shared validation before migration and model decoding. |
-| P03.8 | Proposed next package for cruise and child identity uniqueness | — | Pending | Scope and order await confirmation. Work has not started. |
+| P03.8 | Cruise and child identity uniqueness within A | P03.7 | Pending | Reject ambiguous identities before indexing, migration or writes. Preserve valid historical IDs and shared references. |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
 | P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. Enforce the [payment editing rules](target-architecture.md#excursion-payment-editing) on current state. |
@@ -142,9 +159,20 @@ The [preference readers](persistence-and-sync.md#cruise-preference-and-baseline-
 
 **Stage C decision.** P03.7 is **Completed** at `9612231`. Independent architecture review accepted the correction. The [maintainer results](validation.md#cruise-json-structure-and-schema) establish defect-specific RED and GREEN for the [shared decoder](persistence-and-sync.md#cruise-json-structure-and-schema). Preserve intentional empty lists and the tested legacy formats. Historical coverage is incomplete. TB-001 remains open.
 
-**Remaining P03 work.** P03 stays open. The [strict codec contract](#local-commit-and-recovery) requires unique identities. The [cruise](../../lib/sync/cruise_sync_service.dart#L110) and [child](../../lib/sync/cruise_sync_service.dart#L295) maps can collapse duplicate IDs before comparison. This gap motivates the P03.8 proposal. The plan does not prescribe the order of the remaining packages.
+## Remaining P03 work
 
-Track the [two review findings](../technical-backlog.md#p037-review-findings), remaining type, timestamp, path, hash and reference checks, broader document metadata validation and transfer hash verification. Verify rejection of invalid local and remote save bases, legacy round-trips and agreement between serialization, equality, copying and explicit clearing. Retain the P03.1–P03.7 regressions. P04 and P05 remain pending.
+Complete A as one bounded codec package. Retain P03.1–P03.7 and the [strict codec contract](#local-commit-and-recovery). The reproduced defects above already have regression coverage. The remaining risks below come from static inspection. None establishes the cause of TB-001.
+
+| Evidence or risk | Required disposition |
+| --- | --- |
+| **A · P03.8**. The [cruise](../../lib/sync/cruise_sync_service.dart#L110) and [child](../../lib/sync/cruise_sync_service.dart#L295) maps can collapse duplicate keys. [New IDs](../../lib/models/identifiable.dart#L7) already use UUID v4. | Reject blank or duplicate entity IDs within each actual lookup scope, including tombstones, before lossy conversion. Check cruises per snapshot, route items, excursions, travel and locations per cruise and stops per excursion. Reuse existing location and document checks. Preserve deterministic migrated IDs, supported historical IDs, shared links and corresponding IDs across snapshots. No global registry, rekeying or generator redesign. |
+| **A · Payment decoding**. [Silent defaults](../technical-backlog.md#p037-review-findings) can change a plan on resave. | Reject unsupported supplied mode, trigger and cash currency preference before tolerant decoding. Keep valid omissions, nullable values and existing payment-method checks according to schema. Test payment history round-trips. C/P06 and E/P10 retain command and editor decisions. |
+| **A · Replacement prerequisites**. Tolerant readers can hide malformed fields. | Close remaining schema-specific type, timestamp, deletion, reference and document metadata gaps where a value could be lost or misinterpreted. Validate declared size, hash representation, logical paths and provenance according to the supported format. Check references within the payload and preserve unresolved external links. Keep serialization, equality, copying and explicit clearing consistent. |
+| **B, C and F · State and files**. A codec cannot prove cross-store consistency or file contents. | B/P04–P05 verifies generations, inventory, original hashes, owner graph and migration. C/P07 verifies actual bytes before import reuse and applies lifecycle rules. F/P11 reconciles references across revisions. |
+| **F–H · Transport**. [TB-019](../technical-backlog.md#tb-019-import-and-file-transfer-integrity) identifies unchecked bytes. | F/P12 protects writes and backups. G/P13 verifies staged original and GZIP transfers by decoded length and SHA-256 before replacement or acknowledgment. G/P14–P15 validates discovery, combined paths and publication. H/P16 rehearses migration. [Physical collision proof](validation.md#physical-collision-release-gate) remains mandatory after P18 implementation. |
+| **Deferred maintenance**. The travel factory and validator currently agree. | Cover the seven supported types with shared fixtures in A. Revisit consolidation under [TB-003](../technical-backlog.md#p037-review-findings) when the supported set changes. Avoid speculative abstractions or parallel validation in retiring writers. |
+
+For A acceptance, exercise local, baseline and remote inputs plus outgoing serialization at shared boundaries. Invalid input must block dependent saves, uploads and acknowledgments without replacing evidence or publishing partial state. Verify supported legacy migration and round-trips, intentional empties and valid changes. Reuse existing controls. Apply the [regression gates](#regression-gates) to confirmed critical corrections. Implement new envelope and transfer checks with their owning packages.
 
 ## Source evidence
 
@@ -162,15 +190,11 @@ The [technical backlog](../technical-backlog.md) distinguishes reported losses f
 
 ## Regression gates
 
-Follow [bug analysis](../../.agents/skills/bug-analysis/SKILL.md) and [bug fix](../../.agents/skills/bug-fix/SKILL.md). Use synthetic or appropriately anonymized fixtures. P01 covered only the TB-004 containment regression. Schedule later batches immediately before their associated correction so unrelated phases do not carry a suite of deliberately failing future tests.
+Package letters and defect stages are independent. Use [read-only analysis](../../.agents/skills/bug-analysis/SKILL.md) for uncertain causes. For confirmed critical corrections to existing production behavior follow the [bug-fix stages](../../.agents/skills/bug-fix/SKILL.md#critical-data-integrity-fixes-staged-gates). Capture focused old-code evidence at a compilable point before replacing the affected path. Require defect-specific RED where practical or an explicitly approved alternative, then separate Stage B authorization. Stage C assesses actual maintainer results and independent architectural review. A package never bypasses these gates.
 
-1. **Stage A.** Under a test-only authorization, write a focused regression against the old implementation. Give the maintainer the exact command and expected failure. Stop for the maintainer's result. Inspect actual output for a defect-specific RED. Missing evidence, an unexpected pass, a compile error or unrelated fixture failure cannot advance the gate. If reproduction is impractical, document the obstacle, alternative evidence, criteria and residual risk and obtain explicit approval before substitution.
-2. **Stage B.** Require separate explicit authorization after verified RED. Make the smallest approved correction, retain valid assertions, check callers and provide targeted and full human validation commands. Stop for actual maintainer-run GREEN, analyzer results and independent review.
-3. **Stage C.** Assess those results and review findings against the tested revision and acceptance criteria. Record gaps and outstanding authorization. Never infer closure from a written test or a single passing run.
+Develop new component contracts alongside implementation under package authorization. No artificial RED or separate legacy patch is required. Preserve valid assertions across API changes. The scenarios below guide risk-based coverage and identify prior evidence. Group related checks at [integration milestones](validation.md#intermediate-and-release-validation). Preserve mandatory old-behavior evidence, especially both TB-001 loss patterns, even if the old entry points will disappear before P11.
 
-If a correction moves earlier, move its Stage A gate with it. Capture the old failure before replacing the affected API. Port the regression to the new entry point while preserving its observable guarantee. Keep passing regression coverage. New component contract tests have no artificial old-code RED requirement.
-
-| First affected work | Focused old-code evidence to obtain |
+| First affected work | Regression evidence and scenarios |
 | --- | --- |
 | P01 → P02, TB-004 | [Reproduced](#tb-004-validation) with both deletion flags set and a live owner, a restore and relink after planning, or unverified retention and cross-device safety. Maintainers can rerun both paths with `flutter test test/tb004_unsafe_cleanup_test.dart`. |
 | P03.1, TB-003 local | [Reproduced and validated](#tb-003-local-validation) for malformed, duplicate and individually invalid local records. |
@@ -225,7 +249,7 @@ Start review with storage version 1 for each file, recovery version 1, cruise sc
 4. Before pointer publication, retain the previous confirmed state and resolve staged work from intent. After publication, validate the entire selected generation and complete outstanding receipts idempotently. Never combine files across generations. If pointer order or integrity is ambiguous, preserve evidence and block unsafe writes. Never silently roll back acknowledged edits or initialize empty on failure.
 5. After verified commit and recovery, protect current, last known good, reader-pinned and intent-referenced generations. Reclaim only positively identified obsolete generation directories under the private state root. Recheck eligibility under the writer, tolerate interruption and retry safely. Never reclaim unknown files, originals, pending staging, legacy sources or backups through this path.
 
-Generations trade extra writes and peak space for recoverability. Test low space, concurrent readers, interrupted reclamation, rename and directory durability, process termination, device lock and partial OS restore. A successful file flush alone is insufficient proof. Before P10 require platform evidence or separately scope a minimal platform adapter if needed.
+Generations trade extra writes and peak space for recoverability. Test low space, concurrent readers, interrupted reclamation, rename and directory durability, process termination, device lock and partial OS restore. A successful file flush alone is insufficient proof. Require platform evidence after P18 implementation before activating the P10 cutover. Separately scope a minimal platform adapter only if evidence shows a need.
 
 ### Preferences migration
 
@@ -283,16 +307,16 @@ Persist migration progress and expected validators between steps. Rehearse termi
 
 ## Activation and retirement
 
-Intermediate changes must be coherent and reviewable. Keep focused automation and static checks feasible wherever technically appropriate. Comprehensive manual application and device testing follows the full migration. Do not build throwaway UI, persistence or compatibility adapters just to keep every intermediate build usable. A combined adjacent integration unit requires explicit authorization before code changes. Keep each phase ID, prerequisites, P1 gates and acceptance evidence.
+Intermediate states may be disconnected, non-compiling and unusable. Keep them coherent and reviewable without temporary adapters, UI or persistence for build continuity. Throughout A–H isolate all entry points from production data, credentials and WebDAV. Use synthetic fixtures, injected transports and isolated test systems only. Preparing a transition in code never satisfies its activation gate.
 
 | Boundary | Required transition and rollback limit |
 | --- | --- |
 | P01–P02 | Contain unsafe cleanup first. Later rollback must preserve this protection. |
 | P03–P09 | Develop against isolated fixtures and injected transports. Keep replacement writers inactive against real data. Do not dual-write or start a second scheduler. A partial application path may remain disconnected. |
-| P09–P10 | Activate local migration, both authorities, targeted commands, lifecycle, durable pending state and consumer wiring together only after contract and platform validation. Disconnect legacy writers and timers before switching. Remove reload workarounds after reactive and reconciliation evidence. After a new confirmed commit, recover forward without preferences fallback. |
+| P09–P10 | Integrate local migration, both authorities, targeted commands, lifecycle, durable pending state and consumer wiring together in isolation. Disconnect legacy writers and timers before switching. Require contract and platform validation before activation. Remove reload workarounds only after reactive and reconciliation evidence. After a new confirmed commit, recover forward without preferences fallback. |
 | P11–P16 | Keep production endpoints and credentials unreachable from unfinished sync, including startup, resume, manual, retry and standalone paths. Use isolated synthetic systems only. P10 local integration never enables remote deployment. |
-| Retirement in P17 | Remove obsolete public upserts, public full replacement, static scheduling and legacy remote writers after checking all callers and recovery. Review the unused [CruiseRepository](../../lib/data/cruise_repository.dart) separately within authorized scope. Keep migration readers and protected legacy evidence. |
-| Release review in P18 | Require the full [acceptance matrix](target-architecture.md#12-acceptance-and-regression-requirements), the [release blockers](target-architecture.md#131-dependencies-and-release-blockers) and independent review. This gate establishes eligibility for release review only. |
+| Retirement in P17 | Check callers and prove recovery before removing obsolete public upserts, public full replacement, static scheduling and legacy remote writers. If proof is pending, keep obsolete writers disconnected and record the outstanding removal. P18 can prepare the candidate with a single reachable writer per domain. P17 acceptance remains open. Preserve migration readers and protected evidence. Review the unused [CruiseRepository](../../lib/data/cruise_repository.dart) separately within authorized scope. |
+| After P18 implementation | Require the full [acceptance matrix](target-architecture.md#12-acceptance-and-regression-requirements), clearance of [release blockers](target-architecture.md#131-dependencies-and-release-blockers) and independent review. Resolve open retirement work within explicit scope and revalidate the resulting candidate. Only then assess release eligibility. |
 
 ## Engineering reviews
 
@@ -303,6 +327,6 @@ Intermediate changes must be coherent and reviewable. Keep focused automation an
 | Blocking before deployment | Operator and release owner document supported clients and server capabilities, demonstrate effective exclusion of incompatible and delayed writers and submit the operational migration, stop conditions and recovery procedure for separate approval. |
 | Before release | Maintainers validate retry budgets, transfer limits, localized conflicts, offline status and resource use. Review any uncovered impact on native intake separately. |
 
-For P18 run the [human validation procedure](validation.md#external-human-maintainer-procedure) and controlled upgrade, restart and interruption tests. Use independent installations A and B editing concurrently, plus C returning after an extended offline interval with stale baselines and unsynced work. Delay uploads, drop acknowledgments, relink during deletion, restart each device and repeat unchanged cycles. Compare full records, tombstones, original hashes, baselines, pending work, transfer counts and visible projections. Require convergence without redundant transfers or silent resurrection. Prove cleanup remains disabled even after retention expires. Any unverified mandatory gate blocks release.
+After P18 implementation, maintainers run the [human validation procedure](validation.md#external-human-maintainer-procedure) and controlled upgrade, restart and interruption tests. Use independent installations A and B editing concurrently, plus C returning after an extended offline interval with stale baselines and unsynced work. Delay uploads, drop acknowledgments, relink during deletion, restart each device and repeat unchanged cycles. Compare full records, tombstones, original hashes, baselines, pending work, transfer counts and visible projections. Require convergence without redundant transfers or silent resurrection. Prove cleanup remains disabled even after retention expires. Any unverified mandatory gate blocks release.
 
 Production migration and any later restoration are separate decisions. Keep originals and backups untouched. Real data restoration remains outside this plan.

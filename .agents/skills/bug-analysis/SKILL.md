@@ -34,10 +34,10 @@ Paths below are relative to this skill directory. Read only the documentation re
 2. Inventory available evidence, missing information, and related backlog entries. Inspect Git status and the current branch read-only to understand existing changes and task constraints.
 3. Read the relevant architecture references and source. Trace the affected flow across UI, models, stores, services, persistence, synchronization, and native components as applicable. Inspect callers and boundaries instead of attributing a visible symptom immediately to its screen.
 4. Inspect relevant Git history and existing tests when useful. Treat test source as intended coverage, not an executed result. Do not execute reproduction steps; document steps and expected observations for external validation.
-5. Establish competing hypotheses. Rank them against supporting and contradictory evidence, identify gaps, and specify what permitted evidence or external observation would discriminate between them.
+5. Where the cause is uncertain, compare plausible hypotheses against supporting and contradictory evidence. Identify the smallest discriminating check. Avoid speculative failure chains or defensive changes without a credible risk.
 6. Keep these evidence categories distinct in the report: user-reported observations; verified source facts; verified diagnostic evidence; probable explanations; unconfirmed hypotheses; runtime behavior requiring external validation. Record provenance and scope for diagnostic evidence. Static inspection is never a runtime reproduction.
 7. Identify a root cause only where evidence permits. State confidence and remaining uncertainty; never promote an unconfirmed hypothesis to a confirmed cause.
-8. Propose the smallest corrective approach, relevant alternatives, affected files, risks, focused regression scenarios, and observable acceptance criteria. Propose tests without writing them.
+8. Distinguish a demonstrated defect from an integrity risk, a required replacement contract and optional maintenance. Identify the relevant [package](../../../docs/architecture/implementation-plan.md#implementation-packages) where applicable. Propose the smallest justified correction, affected files and observable acceptance criteria. Prefer focused regression-first evidence for confirmed critical defects where practical. Recommend contract coverage for new components without artificial RED. Reuse coverage and group equivalent variants. Propose tests without writing them.
 9. Deliver the report and stop. Request explicit implementation authorization for the concrete proposed scope before any fix or test changes. Never transition implicitly to Implementation mode or invoke a fixing workflow merely because a defect was found. If implementation is already separately authorized, preserve that authorization but end this Analysis-only workflow; any implementation must follow its approved scope and applicable stage gates.
 
 ## Data integrity investigations
@@ -55,15 +55,4 @@ For authorized offline comparisons, compare identities, membership, lifecycle me
 
 ## Required report
 
-Return a German-language report with these ten elements. Include concrete file paths, classes, methods, and line references where practical; distinguish checks actually performed from external validation still required.
-
-1. Executive summary.
-2. Problem statement and impact.
-3. Evidence and reproduction status, including missing information.
-4. Relevant code paths and data flow.
-5. Ranked hypotheses with supporting and contradictory evidence.
-6. Root cause and confidence level, or remaining uncertainty.
-7. Recommended corrective approach, alternatives where relevant, and affected files.
-8. Regression-test plan and acceptance criteria.
-9. Risks and open questions.
-10. Required next action and explicit implementation authorization boundary.
+Report concisely in German. Include impact, relevant source locations and evidence, reproduction status, likely cause and uncertainty. Explain any competing explanations that affect the decision. State the proposed scope, risks, focused checks, pending runtime evidence and next authorization boundary. Link existing evidence instead of repeating it.

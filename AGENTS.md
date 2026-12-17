@@ -41,7 +41,7 @@ Communicate with the user in German. Write technical/agent prompts, source code,
 - Do not perform unnecessary refactorings, silent API changes, silent behavior changes, or cleanup that changes behavior.
 - Avoid unnecessary dependencies and broad dependency upgrades without a clear, explicitly scoped reason; the execution restrictions still apply.
 - Reuse existing services/helpers instead of duplicating logic or creating parallel flows.
-- Inspect obvious callers and related serialization, persistence, and localization surfaces when affected. Update relevant documentation when useful.
+- Inspect obvious callers and related serialization, persistence, and localization surfaces when affected. Include relevant tests and documentation in the authorized implementation scope.
 
 ## 5. Architectural invariants
 
@@ -126,15 +126,15 @@ Critical processes must log understandable decisions and selected states. Avoid 
 
 ## 13. Validation and reporting
 
-For P1 data-integrity fixes follow the [bug-fix skill](.agents/skills/bug-fix/SKILL.md) in focused batches immediately before each correction. Require observed defect-specific RED, separate explicit Stage B authorization, actual maintainer-run GREEN and analyzer evidence, independent review and Stage C assessment. Preserve valid assertions. Separate new contract coverage from defect reproduction. Check committed state, visible projections, recovery and resource acknowledgments independently.
+Use the [implementation packages](docs/architecture/implementation-plan.md#implementation-packages) as planning units. Require explicit scope, branch and file allowlist before implementation. One authorization may cover several phases with their dependencies and acceptance criteria intact. Keep code, tests and relevant documentation together in one reviewable change where practical. Update the phase tracker briefly and link evidence once. Avoid separate documentation stages and repeated requests for an already authorized step.
 
-Intermediate builds need not be fully usable. Keep changes coherent and reviewable, with focused tests and static checks wherever feasible. Avoid temporary adapters, UI or persistence solely for intermediate usability. Combining adjacent phases requires explicit authorization before code changes and preserves each phase's acceptance criteria. Full functional, platform and multi-device validation remains mandatory before production release.
+For confirmed critical production corrections, including P1 data-integrity fixes, follow the [bug-fix skill](.agents/skills/bug-fix/SKILL.md). Use focused regression-first evidence where practical. Require observed defect-specific RED or an explicitly approved alternative and separate explicit Stage B authorization. Require actual maintainer-run GREEN, analyzer evidence, independent architectural review and Stage C assessment for closure. Package approval cannot bypass these gates. Write contract tests alongside new components without artificial RED. Preserve meaningful assertions, select cases by risk and parameterize equivalent inputs.
 
-For an authorized implementation: narrow the scope, inspect relevant sources, make a small focused change, preserve existing logic, inspect affected callers, check localization/serialization/persistence as applicable, and update relevant documentation. Finish with a precise suggested English commit message; do not commit.
+Intermediate states need not compile, build or be usable. Maintain architectural quality and isolation from production data and production WebDAV throughout. Avoid temporary compatibility layers, UI or persistence solely for intermediate builds. Use [compilable integration milestones](docs/architecture/validation.md#intermediate-and-release-validation) for maintainer checks. Record unavailable checks as pending. Implementation completion proves no runtime behavior. Full application builds, manual functional tests, real-device and multi-device sync testing follow P18 implementation. Require full automated validation, analyzer checks, builds, platform acceptance and independent review before release. Preserve every activation gate.
 
 Use only permitted static/read-only validation. Inspect Git status and diffs, and explicitly read newly created untracked files because a normal Git diff omits their contents. Check links, documented paths/symbols, and consistency against source. Preserve existing user changes and historical reports unless their modification is explicitly requested.
 
-Report changed files, behavior/documentation changes, evidence, validation actually performed, remaining risks, and checks left to human maintainers. Never report tests, analysis, generation, builds, or device behavior as successful when they were not run. Analysis/review results stay in the conversation unless a report file is explicitly requested.
+Report changed files, behavior/documentation changes, evidence, validation actually performed, remaining risks, and checks left to human maintainers. Never report tests, analysis, generation, builds, or device behavior as successful when they were not run. Analysis/review results stay in the conversation unless a report file is explicitly requested. Finish implementation reports with a precise suggested English commit message. Never commit.
 
 ## 14. Architecture references
 
