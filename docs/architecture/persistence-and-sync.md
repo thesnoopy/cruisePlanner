@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-Current behavior is described from source inspection. The [P03.4 validation record](implementation-plan.md#tb-003-remote-validation) identifies the external maintainer results and independent review. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). The initiating event for the reported [TB-001 multi-device data loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks.
+Current behavior is described from source inspection. The [P03.4](implementation-plan.md#tb-003-remote-validation) and [P03.6](validation.md#cruise-preference-and-baseline-presence) validation records identify the external maintainer results and independent review. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). The initiating event for the reported [TB-001 multi-device data loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks.
 
 ## Existing implementation: storage authorities
 
@@ -27,13 +27,19 @@ Current behavior is described from source inspection. The [P03.4 validation reco
 - New user-created locations use the existing UUID-v4 mechanism in `CruiseStore.createLocation()`.
 - Locations created solely for deleted records retain tombstone state. `validateCruiseLocations()` rejects duplicate/empty location IDs, missing references, and active references to deleted locations. A null excursion location remains permitted for existing unnamed drafts; port calls require a location.
 - Future schema versions raise `RemoteCruiseSchemaTooNewException`; invalid version values raise `FormatException`. The shared decoder also protects local and baseline reads despite the exception's remote-oriented name.
-- `CruiseStore` writes successfully migrated data to the current storage key. Baselines are decoded with the shared migration and written after successful sync. Unsupported or malformed cruise data is not intentionally converted to an empty cruise list.
+- `CruiseStore` writes migrated data to the current storage key. `CruiseSyncService` saves the wrapped baseline after a successful cruise upload, before document sync and local reconciliation.
 
 The source stores cruise/child soft deletes with `deletedAtUtc`; visible views filter deleted entities. `deleteCruise`, `deleteExcursion`, `deleteTravelItem`, and `deleteRouteItem` also call document reference cleanup. Actual cleanup safety is discussed in [documents](documents.md).
 
+### Cruise preference and baseline presence
+
+Since [P03.6](implementation-plan.md#cruise-preference-validation), [CruiseStore](../../lib/store/cruise_store.dart#L124) and [CruiseSyncService](../../lib/sync/cruise_sync_service.dart#L26) select the current key whenever present. Only its absence permits the v1 fallback. Two absent keys allow an empty initial collection. An explicitly empty JSON collection is also valid. A present non-string, empty string or whitespace-only string raises `FormatException`. Decode failures leave the selected value intact. Bare baseline lists use schema 3 under the v3 key and schema 1 under the v1 key. Wrapped payloads retain the existing migration rules.
+
+The store publishes the list and rebuilds its index after decoding and any required migration write. A failed load leaves the prior list and index readable, sets `isLoaded` to false and blocks mutations until a successful load. A local load error propagates to the manual caller. A baseline error produces a failed app sync at `cruiseDataSync`. Either failure detected before transfer prevents WebDAV requests, backups, document sync and baseline advancement.
+
 ## Existing implementation: sync sequence and publication
 
-1. `CruiseStore._performAppSync()` reloads persisted local data and captures the input.
+1. [CruiseStore._performAppSync()](../../lib/store/cruise_store.dart#L694) refreshes the SharedPreferences cache and validates local data before capturing the input, even for an already loaded store.
 2. [AppSyncService](../../lib/sync/app_sync_service.dart) loads settings; missing/incomplete settings produce a skipped result. It coalesces callers through static `_inFlightSync` and preserves `localCruisesAtSyncStart` in applicable results.
 3. `CruiseSyncService.sync()` loads baseline and remote data, merges, uploads, then saves the baseline.
 4. [AppSyncService](../../lib/sync/app_sync_service.dart#L164) runs document sync after cruise sync, using the parent of the configured cruise JSON path as the document remote base. A document analysis or action failure propagates through the app result alongside any completed cruise work.
@@ -89,5 +95,7 @@ Preserve compatibility, deterministic migration, reference integrity, serializat
 Key suffixes and the legacy `CruiseRepository` naming can obscure current ownership and schema. [P03.2](implementation-plan.md#tb-007-validation) restored `deckname` equality. [Document metadata writes](../../lib/services/documents/document_remote_store.dart#L125) remain unconditional and lack the cruise backup and conflict checks. A concurrent writer can still intervene after a successful reread. Recoverable cross-store persistence and migration remain pending.
 
 ## Unverified risks and future recommendations
+
+A refresh cannot lock the snapshot. Another writer can change preferences after validation, and an already loaded store can overwrite a newer value without rereading it on each mutation. Ordinary cruise and baseline writes still ignore a false `setString` result. An interruption after baseline advancement can leave local state behind. Two missing keys cannot distinguish a first install from loss of earlier data. [Recoverable commits and migration](implementation-plan.md#local-commit-and-recovery) remain pending.
 
 Multiple stores and nontransactional persistence remain sources of possible stale state/concurrent-write effects (TB-005). The reported itinerary/excursion loss (TB-001) cannot be attributed to merge, migration, locations, or UI state from backup sizes alone. Follow the [focused regression sequence](implementation-plan.md#regression-gates) using synthetic data. No private data comparison is required or authorized by this plan.

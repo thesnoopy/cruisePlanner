@@ -19,6 +19,7 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [sync_progress_screen_test.dart](../../test/sync_progress_screen_test.dart) | Progress remains active until the future completes; failure/result UI. |
 | [cruise_location_migration_test.dart](../../test/cruise_location_migration_test.dart) | Migration, deterministic identities, reopening, newer-schema rejection, references, tombstones, and location merge cases. |
 | [cruise_location_webdav_test.dart](../../test/cruise_location_webdav_test.dart) | Real transport against a loopback server: schema checks, ETags, conditional PUT, backup fallback, and concurrent remote changes. |
+| [p03_cruise_preference_presence_test.dart](../../test/p03_cruise_preference_presence_test.dart) | Preference presence, failed loads and mutations, baseline compatibility and full app sync against loopback WebDAV. |
 | [tb003_document_corruption_test.dart](../../test/tb003_document_corruption_test.dart) | Local collection validation and exact preference preservation on rejected saves. |
 | [tb004_unsafe_cleanup_test.dart](../../test/tb004_unsafe_cleanup_test.dart) | Full sync and standalone cleanup with synthetic files, tombstones and stale plans. |
 | [p03_remote_document_corruption_test.dart](../../test/p03_remote_document_corruption_test.dart) | Local and remote identity and original path checks, outgoing writes, remote metadata validation, resource presence, dependent actions, partial completion and original preservation through full sync and standalone phases. |
@@ -34,6 +35,23 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 | [widget_test.dart](../../test/widget_test.dart) | Empty placeholder; no root-app smoke coverage. |
 
 Test files contain their own helpers, including fake settings, in-memory WebDAV, injected runners and controllers, and temporary PDF files. The cruise and document WebDAV suites exercise production clients against isolated loopback servers. The cruise suite uses `_DavServer`, `_LoopbackHttpOverrides` and the migration test's `legacyLocationPayload`. The document suite uses synthetic files, mocked SharedPreferences and scripted HTTP responses. These tests cover component integration. Native device and live-server behavior remain unverified.
+
+### Cruise preference and baseline presence
+
+[Stage C accepted P03.6](implementation-plan.md#cruise-preference-validation) at `63e9c40`. The maintainer reported the following results. Focused runs overlap the full suite.
+
+| Check | Result |
+| --- | --- |
+| Stage A after correcting the loopback PROPFIND path | 25 expected failures and 23 passing controls |
+| Stage B with unchanged assertions | All 48 regression tests passed |
+| Integration tests | 192 passed |
+| Full suite | 407 passed |
+| `flutter analyze` | No issues found |
+| Independent architecture review | Accepted |
+
+The [synthetic cases](../../test/p03_cruise_preference_presence_test.dart) compare exact mocked preference values, stored and visible cruises, index lookups, remote payloads, backups, request history and completion signals. A pending document soft deletion makes an unintended metadata PUT observable. Controls cover initial absence, explicit empty collections, current-key precedence, historical baselines and independent inserts and updates. Concurrent writers, crash recovery and the historical TB-001 incident remain outside this evidence.
+
+Maintainers can rerun the focused suite locally with `flutter test test/p03_cruise_preference_presence_test.dart --reporter expanded`.
 
 ### Document identity and original paths
 
@@ -168,6 +186,6 @@ Tests are absent from CI and native tests are placeholders. The [document regres
 
 ## Unverified risks and future recommendations
 
-A green build would not establish document lifecycle safety or multi-device consistency. Preserve TB-004 containment, P03.4 read protection and P03.5 logical path validation throughout the remaining integrity and recovery batches. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
+A green build would not establish document lifecycle safety or multi-device consistency. Preserve TB-004 containment, P03.4 read protection, P03.5 logical path validation and P03.6 preference checks throughout the remaining integrity and recovery batches. Assign an external maintainer for generator/test/build/device validation before claiming runtime correctness. Historical Phase 1 scope: CI, signing, tests, and fixtures were left unchanged.
 
 Historical `docs/*_result.md` reports and `.diff` artifacts preserve prior task states and their then-current validation status. They may retain the former instruction filename and older schema details; consult current architecture/source for the present implementation. They are intentionally unchanged.
