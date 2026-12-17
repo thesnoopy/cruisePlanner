@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../models/cruise.dart';
+import '../models/cruise_location.dart';
 import '../models/excursion.dart';
+import '../models/excursions/excursion_payment_method.dart';
 import '../models/route/port_call_item.dart';
 import '../models/route/route_item.dart';
 import '../models/route/sea_day_item.dart';
@@ -43,8 +45,10 @@ class MigratedCruiseData {
 MigratedCruiseData decodeCruisePersistenceData(dynamic decoded) {
   final wrapper = decoded is List
       ? <String, dynamic>{'schemaVersion': 1, 'cruises': decoded}
-      : Map<String, dynamic>.from(decoded as Map);
-  final version = wrapper['schemaVersion'] ?? 1;
+      : _requireObject(decoded, 'cruise payload');
+  final version = wrapper.containsKey('schemaVersion')
+      ? wrapper['schemaVersion']
+      : 1;
   if (version is! int || version < 1) {
     throw const FormatException('Invalid cruise schema version');
   }
@@ -56,9 +60,12 @@ MigratedCruiseData decodeCruisePersistenceData(dynamic decoded) {
   }
   // Work on a detached document; callers may retain the raw remote for backup.
   final data = jsonDecode(jsonEncode(wrapper)) as Map<String, dynamic>;
-  if (data['cruises'] is! List) {
+  final rows = data['cruises'];
+  if (rows is! List) {
     throw const FormatException('Missing cruise collection');
   }
+  // Check every record before migration or tolerant readers can erase evidence.
+  _validateCruiseStructure(rows, version);
   for (var step = version; step < currentCruiseSchemaVersion; step++) {
     switch (step) {
       case 1:
@@ -68,14 +75,14 @@ MigratedCruiseData decodeCruisePersistenceData(dynamic decoded) {
         // V3 sync timestamps are normalized below using the existing helper.
         break;
       case 3:
-        for (final raw in data['cruises'] as List) {
+        for (final raw in rows) {
           _migrateLocationsV3ToV4(raw as Map<String, dynamic>);
         }
         break;
     }
     data['schemaVersion'] = step + 1;
   }
-  var cruises = (data['cruises'] as List)
+  var cruises = rows
       .map((e) => Cruise.fromMap(Map<String, dynamic>.from(e as Map)))
       .toList(growable: false);
   if (version < 3) {
@@ -87,6 +94,120 @@ MigratedCruiseData decodeCruisePersistenceData(dynamic decoded) {
   }
   validateCruiseLocations(cruises);
   return MigratedCruiseData(cruises, version < currentCruiseSchemaVersion);
+}
+
+Map<String, dynamic> _requireObject(
+  Object? value,
+  String name, [
+  List<String> stringFields = const [],
+]) {
+  if (value is! Map<String, dynamic>) {
+    throw FormatException('Expected an object for $name');
+  }
+  for (final field in stringFields) {
+    if (value[field] is! String) {
+      throw FormatException('Expected a string for $name.$field');
+    }
+  }
+  return value;
+}
+
+// Wire names used by travelItemFromMap, including the lowercase check-in/out.
+const _travelTypes = {
+  'flight', 'train', 'transfer', 'rentalCar', 'hotel',
+  'cruisecheckin', 'cruisecheckout',
+};
+final _locationTypes = CruiseLocationType.values.asNameMap();
+final _paymentMethods =
+    ExcursionPaymentMethod.values.map(excursionPaymentMethodToString).toSet();
+
+void _validateCruiseStructure(List<dynamic> rows, int version) {
+  // V1–V3 may omit child collections. An explicit null is never a list.
+  final legacy = version < 4;
+  List<dynamic> collection(Map<String, dynamic> owner, String key) {
+    if (legacy && !owner.containsKey(key)) {
+      return const [];
+    }
+    final value = owner[key];
+    if (value is! List) {
+      throw FormatException('Expected a list for $key');
+    }
+    return value;
+  }
+
+  void validateDocumentIds(Map<String, dynamic> owner) {
+    for (final id in collection(owner, 'documentIds')) {
+      if (id is! String || id.trim().isEmpty) {
+        throw const FormatException('Invalid documentIds entry');
+      }
+    }
+  }
+
+  for (final row in rows) {
+    final cruise = _requireObject(row, 'cruise', const ['id', 'title']);
+    _requireObject(cruise['ship'], 'ship', const ['name']);
+    _requireObject(cruise['period'], 'period', const ['start', 'end']);
+    validateDocumentIds(cruise);
+
+    for (final raw in collection(cruise, 'locations')) {
+      final location = _requireObject(raw, 'location', const ['id', 'name']);
+      if (!_locationTypes.containsKey(location['type'])) {
+        throw const FormatException('Invalid location type');
+      }
+    }
+    for (final raw in collection(cruise, 'route')) {
+      final item = _requireObject(raw, 'route item', const ['id', 'date']);
+      if (item['type'] != 'port' && item['type'] != 'sea') {
+        throw const FormatException('Invalid route item type');
+      }
+      if (item['type'] == 'port') {
+        final locationId = item['locationId'];
+        if ((!legacy || locationId != null) && locationId is! String) {
+          throw const FormatException('Expected a string for port.locationId');
+        }
+        if (legacy && item['portName'] is! String?) {
+          throw const FormatException('Invalid legacy portName');
+        }
+      }
+      validateDocumentIds(item);
+    }
+    for (final raw in collection(cruise, 'travel')) {
+      final item = _requireObject(raw, 'travel item', const ['id', 'start']);
+      if (!_travelTypes.contains(item['type'])) {
+        throw const FormatException('Invalid travel item type');
+      }
+      if (item['type'] == 'hotel' && item['name'] is! String) {
+        throw const FormatException('Expected a string for hotel.name');
+      }
+      validateDocumentIds(item);
+    }
+    for (final raw in collection(cruise, 'excursions')) {
+      final excursion = _requireObject(
+        raw, 'excursion', const ['id', 'title', 'date'],
+      );
+      if (legacy && excursion['port'] is! String?) {
+        throw const FormatException('Invalid legacy excursion port');
+      }
+      validateDocumentIds(excursion);
+      for (final stop in collection(excursion, 'stops')) {
+        _requireObject(stop, 'stop', const ['id', 'name']);
+      }
+      final plan = excursion['paymentPlan'];
+      if (plan == null) continue;
+      final paymentPlan = _requireObject(plan, 'paymentPlan');
+      for (final entry in collection(paymentPlan, 'parts')) {
+        final part = _requireObject(entry, 'payment part');
+        if (part['amount'] is! num) {
+          throw const FormatException('Expected a number for payment part amount');
+        }
+        for (final method in collection(part, 'paymentMethods')) {
+          if (!_paymentMethods.contains(method)) {
+            throw const FormatException('Invalid paymentMethods entry');
+          }
+        }
+      }
+    }
+  }
 }
 
 Map<String, dynamic> cruiseStoragePayload(List<Cruise> cruises) {
