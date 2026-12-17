@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-Current behavior is described from source inspection. The [P03.4](implementation-plan.md#tb-003-remote-validation) and [P03.6](validation.md#cruise-preference-and-baseline-presence) validation records identify the external maintainer results and independent review. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). The initiating event for the reported [TB-001 multi-device data loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks.
+Current behavior is described from source inspection. The [P03.4](implementation-plan.md#tb-003-remote-validation), [P03.6](validation.md#cruise-preference-and-baseline-presence) and [P03.7](validation.md#cruise-json-structure-and-schema) validation records identify the external maintainer results and independent review. Mandatory agent restrictions are in [AGENTS.md](../../AGENTS.md). The initiating event for the reported [TB-001 multi-device data loss](../technical-backlog.md#tb-001-multi-device-itinerary-and-excursion-loss) remains unknown. The [later investigation](target-architecture.md#2-current-implementation-and-investigation-evidence) identifies specific risks.
 
 ## Existing implementation: storage authorities
 
@@ -20,7 +20,19 @@ Current behavior is described from source inspection. The [P03.4](implementation
 
 ## Existing implementation: migration and references
 
-`decodeCruisePersistenceData()` accepts a wrapper or historical bare list, validates the schema and collection, migrates on a detached JSON copy, deserializes models, and calls `validateCruiseLocations()`.
+### Cruise JSON structure and schema
+
+[Since P03.7](implementation-plan.md#cruise-json-validation), local preferences, sync baselines and WebDAV downloads use [decodeCruisePersistenceData](../../lib/sync/cruise_persistence_migration.dart#L45). It checks the version first, then [validates every row](../../lib/sync/cruise_persistence_migration.dart#L124) on a detached JSON copy before migration or model decoding. One invalid entry rejects the whole input, including when the entry is a tombstone.
+
+- A wrapper requires a `cruises` list. An omitted `schemaVersion` means v1. Explicit null, non-integer and non-positive versions fail. Versions above 4 retain the dedicated newer-schema error. General bare lists use v1. [Bare baselines](#cruise-preference-and-baseline-presence) retain their key-specific interpretation. Only the legacy repository adapts single-cruise and ID-keyed maps.
+- V4 requires `excursions`, `travel`, `route`, `locations` and `documentIds` on each cruise. Excursions require `stops`. A non-null payment plan requires `parts`, and each part requires `paymentMethods` with supported values. All five owner types require `documentIds` containing only nonblank strings.
+- V1–V3 may omit child lists. In every supported version, explicit empty lists are valid, including an empty root collection. Explicit null, wrong collection types and malformed entries fail before permissive model normalization. Checks include required object shapes and supported route, travel and location types.
+
+A rejected input cannot supply a migration write, merge, backup, upload or successful sync acknowledgment. [WebDavSync.downloadCruises](../../lib/sync/webdav_sync.dart#L69) clears previous upload permission, ETag and bytes before each read. A failed reread leaves uploads blocked. Confirmed absence retains the conditional creation path.
+
+### Migration after validation
+
+After migration and model decoding, `validateCruiseLocations()` checks the resulting location graph. The [compatibility controls](validation.md#cruise-json-structure-and-schema) cover selected historical representations.
 
 - Schema 1/2 compatibility relies on existing model readers plus normalization of missing sync timestamps for pre-v3 data, using a deterministic Unix-epoch fallback.
 - The 3-to-4 migration processes port visits before excursions. Names are matched conservatively by trimming/lowercasing. It constructs cruise-local `CruiseLocation` records and `locationId` references, removes historical `portName`/`port` fields, and uses UUID v5 based on cruise/name identity (origin IDs distinguish empty/ambiguous names).

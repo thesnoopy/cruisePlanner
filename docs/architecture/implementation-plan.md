@@ -1,6 +1,6 @@
 # Cruise Planner 2.0 implementation and migration plan
 
-**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1, [TB-007 validation](#tb-007-validation) for P03.2, [nullable field validation](#nullable-field-validation) for P03.3, [TB-003 remote validation](#tb-003-remote-validation) for P03.4, [document path validation](#document-path-validation) for P03.5 and [cruise preference validation](#cruise-preference-validation) for P03.6.
+**Baseline** — `b9264d9`, branch `fix/TB-001-multi-device-sync-data-loss`, 2026-12-16. P00 covered documentation only. See [TB-004 validation](#tb-004-validation) for P01 and P02, [TB-003 local validation](#tb-003-local-validation) for P03.1, [TB-007 validation](#tb-007-validation) for P03.2, [nullable field validation](#nullable-field-validation) for P03.3, [TB-003 remote validation](#tb-003-remote-validation) for P03.4, [document path validation](#document-path-validation) for P03.5, [cruise preference validation](#cruise-preference-validation) for P03.6 and [cruise JSON validation](#cruise-json-validation) for P03.7.
 
 [Target Architecture 2.0](target-architecture.md) defines the required outcomes and acceptance scenarios. This plan specifies ordering, implementation contracts and evidence. [AGENTS.md](../../AGENTS.md) governs execution. Neither a phase entry nor architectural approval authorizes changes, production access, migration or restoration. Each task needs an explicit scope and file allowlist.
 
@@ -36,7 +36,8 @@ Each row identifies a bounded review unit. Dependencies refer to the required ou
 | P03.4 | TB-003 remote document metadata corruption protection | P02 | Completed | [Stage C accepted](#tb-003-remote-validation) complete remote reads, explicit resource presence and invalidation of dependent actions after an untrusted reread. |
 | P03.5 | TB-019, TB-003 document identity and original path integrity | P02 | Completed | [Stage C accepted](#document-path-validation) the shared logical path contract for local and remote reads and writes. The [physical collision gate](target-architecture.md#physical-document-path-collisions) remains open. |
 | P03.6 | TB-001, TB-003, TB-005 cruise preference and baseline presence | P02 | Completed | [Stage C accepted](#cruise-preference-validation) strict key selection, write blocking after failed loads and validation before sync. |
-| P03.7 | Next P03 package | — | Pending | Work has not started. |
+| P03.7 | TB-001, TB-003 cruise JSON structure and schema validation | P03.6 | Completed | [Stage C accepted](#cruise-json-validation) shared validation before migration and model decoding. |
+| P03.8 | Proposed next package for cruise and child identity uniqueness | — | Pending | Scope and order await confirmation. Work has not started. |
 | P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
 | P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
 | P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. Enforce the [payment editing rules](target-architecture.md#excursion-payment-editing) on current state. |
@@ -137,7 +138,13 @@ P03.4 covers the working tree based on `fba8323` on `fix/TB-001-multi-device-syn
 
 The [preference readers](persistence-and-sync.md#cruise-preference-and-baseline-presence) reject invalid selected values before they can authorize a fallback or sync. The fix preserves existing merge rules. Concurrent writers, interrupted commits and missing previously stored data remain open risks. TB-001 remains open and its historical cause is unknown.
 
-**Remaining P03 work.** P03 stays open. Broader document metadata validation and transfer hash verification remain separate pending P03 packages. Complete the [strict codec checks](#local-commit-and-recovery) across local and remote inputs, including raw shapes, supported versions and types, unique identities, timestamps, paths, hashes and references. Verify legacy round-trips, rejection of invalid save bases and agreement between serialization, equality, copying and explicit clearing across the remaining models. Retain the completed P03.1–P03.6 regressions. P04 and P05 remain pending.
+## Cruise JSON validation
+
+**Stage C decision.** P03.7 is **Completed** at `9612231`. Independent architecture review accepted the correction. The [maintainer results](validation.md#cruise-json-structure-and-schema) establish defect-specific RED and GREEN for the [shared decoder](persistence-and-sync.md#cruise-json-structure-and-schema). Preserve intentional empty lists and the tested legacy formats. Historical coverage is incomplete. TB-001 remains open.
+
+**Remaining P03 work.** P03 stays open. The [strict codec contract](#local-commit-and-recovery) requires unique identities. The [cruise](../../lib/sync/cruise_sync_service.dart#L110) and [child](../../lib/sync/cruise_sync_service.dart#L295) maps can collapse duplicate IDs before comparison. This gap motivates the P03.8 proposal. The plan does not prescribe the order of the remaining packages.
+
+Track the [two review findings](../technical-backlog.md#p037-review-findings), remaining type, timestamp, path, hash and reference checks, broader document metadata validation and transfer hash verification. Verify rejection of invalid local and remote save bases, legacy round-trips and agreement between serialization, equality, copying and explicit clearing. Retain the P03.1–P03.7 regressions. P04 and P05 remain pending.
 
 ## Source evidence
 
@@ -172,6 +179,7 @@ If a correction moves earlier, move its Stage A gate with it. Capture the old fa
 | P03.4, TB-003 remote | [Reproduced and validated](#tb-003-remote-validation) unsafe follow-on mutations after invalid reads. Retain the [remote regressions](validation.md#remote-document-metadata) for independent phases, failed rereads and partial success. |
 | P03.5, TB-019 and TB-003 | [Reproduced and validated](#document-path-validation) cross-identity path claims. Preserve the path-based fixture, byte comparisons, mutation checks and acknowledgment assertions. |
 | P03.6, TB-001, TB-003 and TB-005 | [Reproduced and validated](#cruise-preference-validation) unsafe fallback and writes after invalid reads. Retain exact preference, remote payload, transfer and acknowledgment checks. |
+| P03.7, TB-001 and TB-003 | [Reproduced and validated](#cruise-json-validation) acceptance of malformed cruise JSON. Retain rejection, migration, upload permission and acknowledgment checks across all three inputs. |
 | P04–P06, TB-005 | Interleave two offline cruise writers and two document read-modify-write operations. Check persisted independent edits, failed persistence and filtered attachment dropping a hidden tombstone. |
 | P06–P10, TB-005 | A stale editor overwrites untouched fields or revives a deleted entity. Reproduce before replacing the relevant editor or command. |
 | P07, TB-017 and TB-019 | Final child detach misses soft deletion, deleted parents retain misleading active counts, missing originals pass hash reuse, or assignment interruption leaves untracked work. |
@@ -221,7 +229,7 @@ Generations trade extra writes and peak space for recoverability. Test low space
 
 ### Preferences migration
 
-Read [legacy keys and schemas](persistence-and-sync.md#existing-implementation-storage-authorities) only after checking for a committed generation and unfinished intent. Freeze legacy writes during conversion. Use each v1 fallback only on verified primary absence. Preserve malformed primaries for recovery. Distinguish verified first installation from missing prior data. Reuse [deterministic location migration](../../lib/sync/cruise_persistence_migration.dart#L40). Preserve the historical [bare v3 baseline list](../../lib/sync/cruise_sync_service.dart#L48) interpretation separately from general bare lists treated as v1. Preserve original timestamps and deterministic legacy defaults.
+Read [legacy keys and schemas](persistence-and-sync.md#existing-implementation-storage-authorities) only after checking for a committed generation and unfinished intent. Freeze legacy writes during conversion. Use each v1 fallback only on verified primary absence. Preserve malformed primaries for recovery. Distinguish verified first installation from missing prior data. Reuse [deterministic location migration](../../lib/sync/cruise_persistence_migration.dart#L221). Preserve the historical [bare v3 baseline list](../../lib/sync/cruise_sync_service.dart#L48) interpretation separately from general bare lists treated as v1. Preserve original timestamps and deterministic legacy defaults.
 
 Account for all five legacy keys. Validate selected inputs, owner links, hashes, sizes, URL provenance and original inventory. Preserve missing-file records as unresolved. Keep legacy validator hints untrusted. Reconstruct pending work conservatively, including local differences and possibly advanced baselines. Protect ambiguous histories. Verify the complete generation against the sources before recording completion. Repeat only unfinished steps. Preserve legacy inputs read-only and never overwrite a newer generation. Leave unrelated settings and the native intake boundary intact.
 
