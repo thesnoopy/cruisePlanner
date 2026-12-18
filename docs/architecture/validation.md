@@ -38,6 +38,24 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 
 Test files contain their own helpers, including fake settings, in-memory WebDAV, injected runners and controllers, and temporary PDF files. The cruise and document WebDAV suites exercise production clients against isolated loopback servers. The cruise suite uses `_DavServer`, `_LoopbackHttpOverrides` and the migration test's `legacyLocationPayload`. The document suite uses synthetic files, mocked SharedPreferences and scripted HTTP responses. These tests cover component integration. Native device and live-server behavior remain unverified.
 
+### Package C local commands
+
+**Package C, P06 and P07 are Completed for the isolated implementation scope.** Independent architecture review accepted the corrected working tree based on `87c0095`.
+
+The maintainer reported **92 passing command and persistence tests** in the initial run and **90 passing existing regression tests**. After both review corrections and the addition of eleven tests, the maintainer confirmed that all command and persistence tests passed again and that the final `flutter analyze` reported no issues.
+
+The [document tests](../../test/commands/document_commands_test.dart) cover both resolved findings. A delayed import cannot recreate a newer unlink or acknowledge a rejected assignment. Identical content must pass the same provenance checks in either import order. The suite also covers [targeted edits](../../test/commands/targeted_commands_test.dart) and [assignment recovery](../../test/persistence/assignment_recovery_test.dart).
+
+The [legacy regression gates](implementation-plan.md#regression-gates) still apply before replacing active writers. All [activation and retirement requirements](implementation-plan.md#activation-and-retirement) remain in force.
+
+Maintainers can run these checks in an isolated checkout.
+
+```powershell
+flutter test test/commands test/persistence --reporter expanded
+flutter test test/p03_codec_integrity_test.dart test/tb003_document_corruption_test.dart test/tb004_unsafe_cleanup_test.dart test/sea_day_document_support_test.dart test/url_document_service_test.dart test/share_intake_payload_test.dart test/pending_share_assignment_screen_test.dart
+flutter analyze
+```
+
 ### Package B local persistence
 
 **Completed for the isolated implementation scope.** Independent architecture review accepted the corrected Package B implementation (P04 and P05), based on `a179755` on `fix/TB-001-multi-device-sync-data-loss`. The maintainer confirmed **53 persistence contract tests passed**, **244 existing regression tests passed** and **Flutter analyzer reported no issues**. The original compiler error in the legacy baseline literal and the staged-original and PDF receipt integrity findings are resolved.
@@ -159,7 +177,7 @@ flutter analyze
 
 The save tests inspect persisted data, including hidden tombstones, undisplayed hotel fields, precise amounts and payment history. Rejected edits must leave the stored payload unchanged. Model coverage includes all seven travel subtypes. Direct editor coverage for the other six travel subtypes and sea days remains pending, as does full concurrent-write validation.
 
-P06 and P10 must test the [approved payment rules](target-architecture.md#excursion-payment-editing) at command and editor level. Cover clearing without a plan, confirmation and cancellation for an unpaid plan, blocking after a payment, safe correction of a mistaken status and a payment recorded between confirmation and save. Check localized messages, preserved history and stored results after reload.
+[P06 acceptance](#package-c-local-commands) covers the [approved payment rules](target-architecture.md#excursion-payment-editing) at command level. P10 still requires editor tests. Cover clearing without a plan, confirmation and cancellation for an unpaid plan, blocking after a payment, safe correction of a mistaken status and a payment recorded between confirmation and save. Check localized messages, preserved history and stored results after reload.
 
 ## Architecture 2.0 regression review
 
@@ -169,7 +187,7 @@ Preserve meaningful regression assertions. Do not delete, skip or weaken tests t
 
 | Current assertion | Required review |
 | --- | --- |
-| [Sea-day detach](../../test/sea_day_document_support_test.dart#L108) expects an active record after the sole unlink. | P07 must prove soft deletion or protected pending review, retained bytes, idempotency and continued active use when another owner exists. |
+| [Sea-day detach](../../test/sea_day_document_support_test.dart#L108) expects an active record after the sole unlink. | Preserve the accepted P07 guarantees during integration. Verify soft deletion or protected pending review, retained bytes, idempotency and continued active use when another owner exists. |
 | [Deleted excursion](../../test/app_sync_service_test.dart#L413) is omitted from the full merge. | P11 must retain its tombstone while showing only the active excursion. |
 | [Repeated unchanged sync](../../test/cruise_location_webdav_test.dart#L53) expects another PUT and new ETag. | P12–P14 must verify unchanged resources produce no overwrite or backup. Keep fresh-validator checks for real changes. |
 | [Sync stages](../../test/app_sync_service_test.dart#L34), [publication](../../test/app_sync_service_test.dart#L472) and [joined stores](../../test/app_sync_service_test.dart#L924) depend on legacy sequencing or ownership. | Preserve progress, complete indexes, shared input, durable completion, failure reporting and follow-up coverage with one coordinator and independent callers. |

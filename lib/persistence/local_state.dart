@@ -5,6 +5,7 @@ typedef _Json = Map<String, dynamic>;
 const _cruiseStorage = 1;
 const _documentStorage = 1;
 const _cruiseSchema = 5;
+const _historySchema = 6;
 const _documentSchema = 1;
 const _recoveryVersion = 1;
 const _pretty = JsonEncoder.withIndent('  ');
@@ -127,6 +128,7 @@ class LocalDraft {
       _object(c['migration']),
     )
       ..links = _copy(c['links'])
+      ..editHistory = _copy(c['editHistory'] ?? [])
       ..cruiseRemotes = _copy(c['remotes'])
       ..documentRemotes = _copy(d['remotes'])
       ..decisions = _copy(d['decisions'])
@@ -142,6 +144,7 @@ class LocalDraft {
     _migration,
   )
     ..links = _copy(links)
+    ..editHistory = _copy(editHistory)
     ..cruiseRemotes = _copy(cruiseRemotes)
     ..documentRemotes = _copy(documentRemotes)
     ..decisions = _copy(decisions)
@@ -150,6 +153,14 @@ class LocalDraft {
     ..documentPending = _copy(documentPending);
 
   final List<Cruise> cruises;
+  List<Map<String, dynamic>> get ownerReferences => _owners(
+      [for (final c in cruises) c.toMap()],
+      [for (final r in records) r.toJson()]);
+  final _requiredOriginals = <String>{};
+
+  void verifyOnReplay(String id) => _requiredOriginals.add(id);
+
+  List<Map<String, dynamic>> editHistory = [];
   final List<DocumentRecord> records;
   final _Json _migration;
   List<Map<String, dynamic>> links = [];
@@ -300,8 +311,8 @@ void _validateHistory(_Json c, _Json d) {
   }
 }
 
-// A receipt is evidence of an earlier assignment, not a promise that its
-// original will remain available forever. Only new successes need proof.
+// Publication verifies new PDF receipts and every new original obligation.
+// Historical receipts remain valid evidence after later file loss.
 Set<String> _newPdfOriginals(_Json? previous, _Json current) {
   final historical = _index(previous?['receipts'] ?? const []);
   final ids = <String>{
@@ -309,15 +320,27 @@ Set<String> _newPdfOriginals(_Json? previous, _Json current) {
       if (row['pdfCommitted'] == true && !historical.containsKey(row['id']))
         _id(row['document']),
   };
+  final pdfIds = {...ids};
+  final records = _index(current['records']);
+  final priorWork = _index(previous?['pending'] ?? []);
+  for (final row in _list(current['pending'])) {
+    if (row['operation'] == 'publishOriginal' &&
+        !priorWork.containsKey(row['id'])) {
+      final id = _id(row['resource']);
+      final record = _object(records[id]);
+      _check(row['expectedHash'] == _id(record['contentHash']).toLowerCase() &&
+          row['revision'] == current['revision'] && record['deleted'] == false);
+      ids.add(id);
+    }
+  }
   if (ids.isEmpty) return ids;
   final verified = <String>{
     for (final row in _list(current['inventory']))
       if (row['status'] == 'verified') _id(row['path']),
   };
-  final records = _index(current['records']);
   for (final id in ids) {
     final record = _object(records[id]);
-    _check(record['kind'] == 'pdf' &&
+    _check((!pdfIds.contains(id) || record['kind'] == 'pdf') &&
         verified.contains(record['localRelativePath']));
   }
   return ids;
@@ -325,20 +348,45 @@ Set<String> _newPdfOriginals(_Json? previous, _Json current) {
 
 void _validateState(_Json c, _Json d, String id, int revision) {
   const common = 'storageVersion schemaVersion commitId revision';
-  _object(c, '$common cruises revisions links remotes pending migration');
+  final extended = c['schemaVersion'] == _historySchema;
+  const keys = '$common cruises revisions links remotes pending migration';
+  _object(c, extended ? '$keys editHistory' : keys);
   _object(d, '$common records documentRevision owners inventory decisions '
       'receipts remotes pending');
   for (final row in [c, d]) {
     _check(row['commitId'] == id && _number(row['revision']) == revision);
   }
   _check(_number(c['storageVersion']) == _cruiseStorage &&
-      _number(c['schemaVersion']) == _cruiseSchema &&
+      (_number(c['schemaVersion']) == _cruiseSchema || extended) &&
       _number(d['storageVersion']) == _documentStorage &&
       _number(d['schemaVersion']) == _documentSchema);
   _cruises(c['cruises']);
   _documents(d['records']);
   final revisions = _object(c['revisions']);
   final cruises = _index(c['cruises']);
+  if (extended) {
+    for (final item in _index(c['editHistory']).values) {
+      final row = _object(item);
+      final cruise = _object(cruises[_id(row['cruise'])]);
+      final excursion = _object(_index(cruise['excursions'])[_id(row['excursion'])]);
+      _time(_id(row['atUtc']));
+      const fields = 'id cruise excursion atUtc';
+      if (row.containsKey('stop')) {
+        _object(row, '$fields stop');
+        _check(!_index(excursion['stops']).containsKey(_id(row['stop'])));
+      } else {
+        _object(row, '$fields price currency paymentPlan correctedPart');
+        _check(row['price'] == null || row['price'] is num);
+        _check(row['currency'] == null || row['currency'] is String);
+        final plan = ExcursionPaymentPlan.fromMap(_object(row['paymentPlan']));
+        _check(_same(plan.toMap(), row['paymentPlan']));
+        final index = _number(row['correctedPart']);
+        _check(index < plan.parts.length);
+        final part = plan.parts[index];
+        _check(part.isPaid || part.paidOn != null);
+      }
+    }
+  }
   _check(revisions.length == cruises.length);
   for (final key in cruises.keys) {
     _check(_number(revisions[key], minimum: 1) <= revision);
@@ -385,6 +433,8 @@ Set<String> _preserve(LocalSnapshot base, _Json c, _Json d) {
   }
 
   keep(old['links'], c['links']);
+  final history = _list(old['editHistory'] ?? []);
+  _check(_same(history, _list(c['editHistory'] ?? []).take(history.length).toList()));
   keep(docs['decisions'], d['decisions']);
   keep(docs['receipts'], d['receipts']);
   // No acknowledgment authority exists until the coordinator is integrated.
@@ -404,7 +454,8 @@ LocalSnapshot _build(LocalSnapshot? base, LocalDraft draft, String id,
   final records = _list(DocumentRecord.storagePayload(draft.records)['records']);
   final c = <String, dynamic>{
     'storageVersion': _cruiseStorage,
-    'schemaVersion': _cruiseSchema,
+    'schemaVersion': draft.editHistory.isEmpty ? _cruiseSchema : _historySchema,
+    if (draft.editHistory.isNotEmpty) 'editHistory': draft.editHistory,
     'commitId': id,
     'revision': revision,
     'cruises': rows,

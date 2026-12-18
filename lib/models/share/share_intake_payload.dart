@@ -24,6 +24,7 @@ class ShareIntakeItem {
     this.message,
     this.thumbnailValue,
     this.durationMillis,
+    this.itemId,
   });
 
   final ShareIntakeItemKind kind;
@@ -33,6 +34,13 @@ class ShareIntakeItem {
   final String? message;
   final String? thumbnailValue;
   final int? durationMillis;
+  final String? itemId;
+
+  ShareIntakeItem identified(String id) => ShareIntakeItem(
+    kind: kind, value: value, mimeType: mimeType, fileName: fileName,
+    message: message, thumbnailValue: thumbnailValue,
+    durationMillis: durationMillis, itemId: id,
+  );
 
   bool get isFileBased =>
       kind == ShareIntakeItemKind.file || kind == ShareIntakeItemKind.image;
@@ -40,6 +48,7 @@ class ShareIntakeItem {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'kind': kind.name,
+      if (itemId != null) 'itemId': itemId,
       'value': value,
       'mimeType': mimeType,
       'fileName': fileName,
@@ -78,6 +87,7 @@ class ShareIntakeItem {
 
     return ShareIntakeItem(
       kind: resolvedKind,
+      itemId: _readNullableString(json['itemId']),
       value: resolvedValue,
       mimeType: _readNullableString(json['mimeType']),
       fileName: _readNullableString(json['fileName']),

@@ -1,12 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../commands/local_commands.dart';
 import '../../models/share/share_intake_payload.dart';
+import '../documents/document_import_service.dart';
 import 'share_intake_native_bridge.dart';
+
+part 'durable_assignment.dart';
 
 typedef SharedPreferencesAsyncLoader = Future<SharedPreferences> Function();
 
@@ -85,6 +93,76 @@ class ShareIntakeService extends ChangeNotifier {
 
   Future<void> initialize() {
     return _initialization ??= _initialize();
+  }
+
+  /// Opt-in only. Persist stable identities before handing an item to the
+  /// generation writer. A failed acknowledgment leaves the item replayable.
+  bool _assigning = false;
+
+  Future<void> _completeAssignment(ShareIntakeItem selected,
+      Future<void> Function(String key, ShareIntakeItem item) commit) async {
+    await initialize();
+    final preferences = await _preferencesLoader();
+    final batch = _pendingBatches.singleWhere((b) => b.items.contains(selected));
+    if (batch.items.any((i) => i.itemId == null)) {
+      final identified = ShareIntakeBatch(
+        id: batch.id, source: batch.source, receivedAt: batch.receivedAt,
+        items: List.unmodifiable([
+          for (final (index, item) in batch.items.indexed)
+            item.itemId == null ? item.identified(sha256.convert(utf8.encode(
+                jsonEncode([batch.id, index, item.toJson()]))).toString()) : item,
+        ]),
+      );
+      selected = identified.items[batch.items.indexOf(selected)];
+      _pendingBatches = List.unmodifiable([
+        for (final current in _pendingBatches)
+          identical(batch, current) ? identified : current,
+      ]);
+      notifyListeners();
+    }
+    final current = _pendingBatches.singleWhere((b) => b.id == batch.id);
+    if (selected.kind == ShareIntakeItemKind.url) {
+      selected = current.items.firstWhere((i) =>
+          i.kind == selected.kind && i.value == selected.value);
+    }
+    if (current.items.map((i) => i.itemId).toSet().length != current.items.length) {
+      throw StateError('Duplicate pending identity');
+    }
+    await _writeAssignmentQueue(preferences, _pendingBatches);
+    if (getPendingBatch(batch.id) != current) {
+      throw StateError('Stale assignment selection');
+    }
+    final key = jsonEncode([batch.id, selected.itemId]);
+    await commit(key, selected);
+    final latest = getPendingBatch(batch.id);
+    if (latest == null || !latest.items.contains(selected)) return;
+    final remaining = latest.items.where((item) =>
+        item.itemId != selected.itemId &&
+        !(selected.kind == ShareIntakeItemKind.url &&
+          item.kind == selected.kind && item.value == selected.value)).toList();
+    final before = _pendingBatches;
+    final after = List<ShareIntakeBatch>.unmodifiable([
+      for (final b in before)
+        if (b.id != latest.id) b
+        else if (remaining.isNotEmpty)
+          ShareIntakeBatch(id: b.id, source: b.source, receivedAt: b.receivedAt,
+              items: List.unmodifiable(remaining)),
+    ]);
+    await _writeAssignmentQueue(preferences, after);
+    if (!identical(before, _pendingBatches)) {
+      await _writeAssignmentQueue(preferences, _pendingBatches);
+      throw StateError('Queue changed during acknowledgment');
+    }
+    _pendingBatches = after;
+    notifyListeners();
+  }
+
+  Future<void> _writeAssignmentQueue(SharedPreferences preferences,
+      List<ShareIntakeBatch> batches) async {
+    final payload = jsonEncode([for (final batch in batches) batch.toJson()]);
+    if (!await preferences.setString(_storageKey, payload)) {
+      throw StateError('Pending assignment persistence failed');
+    }
   }
 
   Future<void> clearPendingBatch(String batchId) async {

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -10,7 +11,70 @@ import '../../models/documents/document_record.dart';
 import '../../store/document_store.dart';
 import 'document_file_store.dart';
 
+/// Detached input for the isolated command boundary. No store is opened.
+final class PreparedDocument {
+  PreparedDocument._(this.record, this.bytes);
+  final DocumentRecord record;
+  final List<int> bytes;
+}
+
 class DocumentImportService {
+  static String checkedUrl(String input) {
+    final uri = Uri.tryParse(input.trim());
+    if (uri == null || uri.host.isEmpty ||
+        !(uri.isScheme('http') || uri.isScheme('https'))) {
+      throw const FormatException('Expected an HTTP URL with a host');
+    }
+    return uri.toString();
+  }
+
+  static PreparedDocument prepareLink(String url, {String? title}) {
+    final source = checkedUrl(url);
+    return prepareBytes(Uint8List.fromList(utf8.encode('$source\n')),
+        fileName: 'link.txt', title: title ?? Uri.parse(source).host,
+        sourceUrl: source);
+  }
+
+  static Future<PreparedDocument> prepareFile(File file, {String? title}) async =>
+      prepareBytes(await file.readAsBytes(),
+          fileName: _extractOriginalFileName(file.path), title: title);
+
+  static PreparedDocument prepareBytes(Uint8List bytes, {
+    required String fileName, String? title, String? sourceUrl,
+    String? effectiveUrl, String? mimeType,
+  }) {
+    final source = sourceUrl == null ? null : checkedUrl(sourceUrl);
+    final effective = effectiveUrl == null ? source : checkedUrl(effectiveUrl);
+    final name = fileName.trim();
+    final extension = _extractFileExtension(name);
+    final mime = mimeType?.trim() ?? _inferMimeType(extension);
+    final kind = _inferDocumentKind(mime, extension);
+    final pdf = kind == DocumentKind.pdf;
+    if ((effective != null && source == null) ||
+        (source != null && !pdf && (extension != 'txt' ||
+            utf8.decode(bytes) != '$source\n'))) {
+      throw const FormatException('Invalid URL document');
+    }
+    final id = const Uuid().v4();
+    final files = DocumentFileStore();
+    final now = DateTime.now().toUtc();
+    final record = DocumentRecord(
+      id: id, kind: kind, originalFileName: name, mimeType: mime,
+      title: _resolveTitle(explicitTitle: title, originalFileName: name),
+      fileExtension: extension, localRelativePath: files.buildRelativePath(id, extension),
+      byteSize: bytes.length, contentHash: files.calculateBytesContentHash(bytes),
+      createdAt: now, updatedAt: now, deleted: false,
+      origin: source == null ? DocumentOrigin.localFile : DocumentOrigin.urlImport,
+      sourceUrl: source, sourceHost: effective == null ? null : Uri.parse(effective).host,
+      sourceDescription: pdf ? null : source,
+      snapshotStatus: source == null ? null : pdf
+          ? DocumentSnapshotStatus.available : DocumentSnapshotStatus.linkOnly,
+      capturedAtUtc: source != null && pdf ? now : null,
+    );
+    DocumentRecord.storagePayload([record]);
+    return PreparedDocument._(record, List<int>.unmodifiable(bytes));
+  }
+
   DocumentImportService({
     DocumentStore? documentStore,
     DocumentFileStore? fileStore,
@@ -244,12 +308,12 @@ class DocumentImportService {
     return _documentStore.findDocumentByContentHash(contentHash);
   }
 
-  String _extractOriginalFileName(String filePath) {
+  static String _extractOriginalFileName(String filePath) {
     final fileName = p.basename(filePath).trim();
     return fileName.isEmpty ? 'document.bin' : fileName;
   }
 
-  String _extractFileExtension(String fileName) {
+  static String _extractFileExtension(String fileName) {
     final extension = p.extension(fileName).trim().toLowerCase();
     if (extension.isEmpty) {
       return 'bin';
@@ -262,7 +326,7 @@ class DocumentImportService {
     return normalized.isEmpty ? 'bin' : normalized;
   }
 
-  String _resolveTitle({
+  static String _resolveTitle({
     required String? explicitTitle,
     required String originalFileName,
   }) {
@@ -279,7 +343,7 @@ class DocumentImportService {
     return originalFileName;
   }
 
-  String _inferMimeType(String fileExtension) {
+  static String _inferMimeType(String fileExtension) {
     switch (fileExtension.toLowerCase()) {
       case 'pdf':
         return 'application/pdf';
@@ -306,7 +370,7 @@ class DocumentImportService {
     }
   }
 
-  DocumentKind _inferDocumentKind(String mimeType, String fileExtension) {
+  static DocumentKind _inferDocumentKind(String mimeType, String fileExtension) {
     if (mimeType == 'application/pdf' || fileExtension == 'pdf') {
       final pdfKind = _findKind('pdf');
       if (pdfKind != null) {
@@ -335,7 +399,7 @@ class DocumentImportService {
         DocumentKind.values.first;
   }
 
-  DocumentKind? _findKind(String value) {
+  static DocumentKind? _findKind(String value) {
     final normalized = value.trim().toLowerCase();
 
     for (final kind in DocumentKind.values) {

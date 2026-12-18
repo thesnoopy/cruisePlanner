@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/cruise.dart';
+import '../models/excursions/excursion_payment_plan.dart';
 import '../models/documents/document_original_path.dart';
 import '../models/documents/document_record.dart';
 import '../models/sync_metadata.dart';
@@ -113,19 +114,47 @@ class LocalPersistence {
     List<StagedOriginal> staged = const [],
   }) {
     final originals = List<StagedOriginal>.unmodifiable(staged);
-    return _serialized(() async {
-      final base = await _required();
-      if (base.snapshot.revision != expectedRevision) {
+    return _commit((snapshot, proposed) {
+      if (snapshot.revision != expectedRevision) {
         throw StateError('Stale local revision');
       }
-      final proposed = LocalDraft._from(base.snapshot);
       change(proposed);
+      return true;
+    }, originals);
+  }
+
+  /// Resolve targeted commands inside the same lane as recovery and CAS.
+  /// Returning false discards the proposal without advancing the revision.
+  Future<LocalSnapshot> applyCurrent(
+    bool Function(LocalSnapshot, LocalDraft) propose, {
+    List<StagedOriginal> candidates = const [],
+  }) => _commit(propose, const [], List.unmodifiable(candidates));
+
+  Future<LocalSnapshot> _commit(
+    bool Function(LocalSnapshot, LocalDraft) propose,
+    List<StagedOriginal> staged, [
+    List<StagedOriginal> candidates = const [],
+  ]) => _serialized(() async {
+      final base = await _required();
+      final proposed = LocalDraft._from(base.snapshot);
+      if (!propose(base.snapshot, proposed)) {
+        await _originals.checkPublication(base.snapshot, const [],
+            proposed._requiredOriginals, publish: false);
+        return base.snapshot;
+      }
       final draft = proposed._detach();
+      // Another import may have committed the hash during staging. Never
+      // publish its losing candidate or use it to mask a missing original.
+      final originals = [
+        ...staged,
+        for (final item in candidates)
+          if (draft.records.any((r) => r.id == item.documentId) &&
+              !base.snapshot.records.any((r) => r.id == item.documentId)) item,
+      ];
       final inventory = await _originals.inventory(draft.records, staged: originals);
       final next = _build(base.snapshot, draft, const Uuid().v4(), inventory);
       return _write(base, next, originals);
     });
-  }
 
   Future<_Committed> _required({bool readOnly = false}) async {
     final current = await _recover(readOnly: readOnly);
