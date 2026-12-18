@@ -115,6 +115,16 @@ An initial valid list alone cannot reveal an omitted record without earlier evid
 
 Keep `DocumentStore` and `DocumentFileStore` local-only, with remote IO isolated in remote/sync services. Preserve compatible metadata, relative paths, content deduplication, all five owner types, and the single import/link pipeline. Do not introduce a second metadata authority. Preserve reference-aware last-unlink soft deletion. Do not silently substitute cruise conflict rules for document rules.
 
+## Isolated original inventory
+
+The inactive [Package B inventory](../../lib/persistence/original_inventory.dart) scans the existing `DocumentFileStore` root without following links. It streams SHA-256 and length checks for all files, including deleted records. A mismatch or inaccessible path blocks publication. Missing originals retain their expected path, hash and size with unresolved status. Unclaimed files keep their measured identity and a review obligation. Migration leaves every original in place.
+
+The [generation contract](persistence-and-sync.md#isolated-local-generations) checks the stored owner graph against all five owner types, including descendants of deleted cruises. Historical references, absent metadata and live links to deleted records remain identifiable. Legacy deletion decisions receive stable IDs with unknown confirmation and retention dates. No deletion date is inferred from a metadata update.
+
+For future local operations, staged bytes are flushed and verified in a sibling of the document root before entering the writer. Inventory and the final check before readiness require matching length and SHA-256 from the staged file or an independently verified destination. Recovery derives the destination from checked metadata and verifies it again when completing publication. A conflicting copy is never overwritten. Publication by rename requires exclusive writer ownership and platform validation. Generation reclamation cannot reach originals or their staging area.
+
+The [receipt checks](../../lib/persistence/local_state.dart) compare the complete predecessor and proposed generation. A new successful PDF receipt requires PDF metadata, a verified inventory entry and the matching bytes at publication. URL-only receipts do not require a PDF. A later missing original can be recorded without erasing a historical receipt or authorizing another assignment. P07 still owns import, linking and lifecycle behavior.
+
 ## Approved transition
 
 The phase numbers 3–6 above name existing executor stages. The [implementation plan](implementation-plan.md#phase-tracking) uses separate P00–P18 identifiers. P01 and P02 are complete. [TB-004](../technical-backlog.md#tb-004-hard-delete-reference-safety-and-stale-cleanup-plans) is contained. A safe physical deletion mechanism remains deferred and requires separate approval and validation.
@@ -125,7 +135,7 @@ P11–P16 introduce [reconciliation and publication ordering](implementation-pla
 
 ## Known deviations
 
-[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. P03.1 and P03.4 protect local and remote metadata reads. [P03.5](#document-identity-and-original-paths) also protects logical path associations on reads and writes. [Recoverable JSON persistence](implementation-plan.md#local-commit-and-recovery) and [preferences migration](implementation-plan.md#preferences-migration) remain pending. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
+[TB-003](../technical-backlog.md#tb-003-corrupt-local-document-metadata-can-become-an-empty-save-base) is partially resolved. P03.1 and P03.4 protect local and remote metadata reads. [P03.5](#document-identity-and-original-paths) also protects logical path associations on reads and writes. The [new local persistence path](#isolated-original-inventory) awaits validation and activation. The [TB-004 tests](../../test/tb004_unsafe_cleanup_test.dart) cover cleanup through both entry points and include a soft-delete propagation control. Broader document sync and native coverage gaps remain open (TB-012).
 
 ## Unverified risks and future recommendations
 

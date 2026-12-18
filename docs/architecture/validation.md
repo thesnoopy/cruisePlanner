@@ -38,6 +38,24 @@ The table lists selected tests under `test/`. There are no `integration_test/`, 
 
 Test files contain their own helpers, including fake settings, in-memory WebDAV, injected runners and controllers, and temporary PDF files. The cruise and document WebDAV suites exercise production clients against isolated loopback servers. The cruise suite uses `_DavServer`, `_LoopbackHttpOverrides` and the migration test's `legacyLocationPayload`. The document suite uses synthetic files, mocked SharedPreferences and scripted HTTP responses. These tests cover component integration. Native device and live-server behavior remain unverified.
 
+### Package B local persistence
+
+**Completed for the isolated implementation scope.** Independent architecture review accepted the corrected Package B implementation (P04 and P05), based on `a179755` on `fix/TB-001-multi-device-sync-data-loss`. The maintainer confirmed **53 persistence contract tests passed**, **244 existing regression tests passed** and **Flutter analyzer reported no issues**. The original compiler error in the legacy baseline literal and the staged-original and PDF receipt integrity findings are resolved.
+
+- [Generation tests](../../test/persistence/generation_protocol_test.dart) inject interruption after filesystem mutations, partial writes and storage exhaustion. They exercise restart, mixed or incomplete pairs, invalid versions with matching checksums, pointer rollback, concurrent writers, reader pins, pending work, staged bytes, receipts and interrupted reclamation.
+- Additional publication cases cover missing, shortened and same-length corrupted files, verified destination reuse, restricted reads on both sides of the pointer switch, idempotent retry, URL-only receipts and historical PDF receipts after file loss.
+- [Migration tests](../../test/persistence/legacy_migration_test.dart) use [synthetic fixtures](../../test/persistence/fixtures.dart), temporary directories and mocked preferences. They cover interrupted conversion, key precedence, historical representations, baseline ambiguity, owner links, tombstones, original integrity, changing inputs and repeat requests after newer commits.
+
+Maintainers can repeat the focused checks from the repository root in an isolated environment.
+
+```powershell
+flutter test test/persistence --reporter expanded
+flutter test test/p03_codec_integrity_test.dart test/p03_cruise_json_structure_test.dart test/p03_cruise_preference_presence_test.dart test/cruise_location_migration_test.dart test/tb003_document_corruption_test.dart test/sea_day_document_support_test.dart
+flutter analyze
+```
+
+**Activation remains blocked.** Before local production activation, assess [inventory performance](../technical-backlog.md#tb-021-local-commit-cost-for-large-original-inventories), resolve unacceptable costs and correct [unrelated inventory mismatches blocking cruise reads](../technical-backlog.md#tb-022-unrelated-original-mismatch-can-block-cruise-recovery) with passing regression tests. Integration still requires exclusive writer ownership, legacy writer exclusion, installation and migration evidence and the applicable [regression gates](implementation-plan.md#regression-gates). After P18 implementation and before P10 activation, verify actual private directory mappings, protection while locked, same-filesystem replacement and directory durability, process termination, disk exhaustion, physical path aliases and partial OS restore on Android, iOS and iPadOS. Synthetic interruptions cannot prove platform durability. All release and production migration gates remain in force.
+
 ### Package A codec integrity
 
 The maintainer reported **230 passing tests and 50 expected defect-specific failures** on the Stage A working tree based on `cd78c3b`. There were no unexpected fixture or compilation failures. Independent review accepted that RED evidence.

@@ -22,12 +22,12 @@ The product owner approved these directions for the initial architecture release
 
 ## Implementation packages
 
-**Package A is Completed.** The [517 passing tests](validation.md#cruise-json-structure-and-schema) belong to the earlier P03.7 baseline. Packages B–H remain pending. A package can cover multiple phases in one task with relevant tests and documentation. No package or follow-on work starts without explicit authorization.
+**Package A is Completed.** The [517 passing tests](validation.md#cruise-json-structure-and-schema) belong to the earlier P03.7 baseline. **Package B is Completed for the isolated implementation scope.** Packages C–H remain pending. A package can cover multiple phases in one task with relevant tests and documentation. No package or follow-on work starts without explicit authorization.
 
 | Package | Phases and shared outcome | Integration checks when compilable |
 | --- | --- | --- |
 | A | **Completed** · P03 including P03.8. [Shared model and codec contracts](#remaining-p03-work) for migration and sync. | Rejection without side effects and supported legacy round-trips. |
-| B | P04–P05. Build recoverable local commits before converting preferences. | Interrupt and resume migration and recovery at every commit boundary. |
+| B | **Completed** · P04–P05. [Isolated local generations and migration](persistence-and-sync.md#isolated-local-generations). | [Maintainer results and independent acceptance](validation.md#package-b-local-persistence) cover the isolated implementation. Local activation remains blocked. |
 | C | P06–P07. Apply targeted commands and document lifecycle decisions to the same full state. | Concurrent edits, final unlink, import and assignment replay. |
 | D | P08. Make scheduling and acknowledgments durable on P04. | Delayed fake IO, restart and intervening edits. |
 | E | P09–P10. Wire shared authorities and reactive consumers together after B, C and D. Prepare exclusive local cutover. | Ownership, publication, drafts and payment interactions. |
@@ -55,8 +55,8 @@ Keep the phase IDs, prerequisites and acceptance criteria below. Dependencies re
 | P03.6 | TB-001, TB-003, TB-005 cruise preference and baseline presence | P02 | Completed | [Stage C accepted](#cruise-preference-validation) strict key selection, write blocking after failed loads and validation before sync. |
 | P03.7 | TB-001, TB-003 cruise JSON structure and schema validation | P03.6 | Completed | [Stage C accepted](#cruise-json-validation) shared validation before migration and model decoding. |
 | P03.8 | Cruise and child identity uniqueness within A | P03.7 | Completed | Reject ambiguous identities before indexing, migration or writes. Preserve valid historical IDs and shared references. |
-| P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Pending | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
-| P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Pending | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
+| P04 | TB-001, TB-003, TB-005, TB-018, TB-019 local commit infrastructure | P03 | Completed | Interruption at every boundary selects a consistent generation or blocks uncertain writes. Reclamation preserves recovery dependencies. |
+| P05 | TB-001, TB-003, TB-005, TB-019 preferences migration | P04 | Completed | Repeatable migration preserves identities, original inventory, baselines, pending changes and unchanged source values. |
 | P06 | TB-001, TB-005, TB-007 targeted commands | P04 | Pending | Independent edits survive, nullable clears work, stale targets fail and root edits preserve hidden children. Enforce the [payment editing rules](target-architecture.md#excursion-payment-editing) on current state. |
 | P07 | TB-004, TB-005, TB-017–TB-019 document lifecycle, imports and assignment | P06 | Pending | Five owners share final-unlink rules. Concurrent imports deduplicate safely. Interrupted assignments replay once. Retention and explicit restoration preserve history. |
 | P08 | TB-001, TB-005, TB-018 durable sync coordinator | P04 | Pending | Single flight, bounded retries, restart, manual join and revision-aware acknowledgments work with delayed fake IO. |
@@ -323,6 +323,7 @@ Intermediate states may be disconnected, non-compiling and unusable. Keep them c
 | Priority and deadline | Outstanding technical work and owner |
 | --- | --- |
 | Blocking before local activation | Architect and platform maintainers verify pointer and directory durability, generation retention, disk exhaustion, protected storage, partial OS restore and recovery on Android, iOS and iPadOS. Review legacy decoding, ambiguous baselines and noncanonical IDs without silently rekeying. |
+| Blocking before local activation | Assess [inventory cost](../technical-backlog.md#tb-021-local-commit-cost-for-large-original-inventories) and resolve unacceptable costs. Resolve [read-only recovery failures](../technical-backlog.md#tb-022-unrelated-original-mismatch-can-block-cruise-recovery) with passing regression coverage. |
 | Blocking before remote integration | Architect reviews exact schemas, operations, timestamp ties, causal ordering, reservation contention and recovery, remote identity changes and discovery completeness. Verify transport capabilities and limits against representative synthetic workloads. |
 | Blocking before deployment | Operator and release owner document supported clients and server capabilities, demonstrate effective exclusion of incompatible and delayed writers and submit the operational migration, stop conditions and recovery procedure for separate approval. |
 | Before release | Maintainers validate retry budgets, transfer limits, localized conflicts, offline status and resource use. Review any uncovered impact on native intake separately. |
